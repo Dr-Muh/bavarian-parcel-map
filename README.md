@@ -4,6 +4,9 @@ A web app for the iPhone (installable from Safari) to keep an overview of your
 own parcels on the official Bavarian parcel map and to find boundary stones
 in the field with GPS.
 
+**Open the app:** https://dr-muh.github.io/bavarian-parcel-map/
+(on the iPhone, open it in Safari, then Share → "Add to Home Screen")
+
 - **Map:** aerial photo (DOP) or topographic map, with the official parcel
   lines (ALKIS Parzellarkarte) on top, from the open data services of the
   Bayerische Vermessungsverwaltung (CC BY 4.0).
