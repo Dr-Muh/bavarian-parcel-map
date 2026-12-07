@@ -10,6 +10,9 @@ in the field with GPS.
 - **Map:** aerial photo (DOP) or topographic map, with the official parcel
   lines (ALKIS Parzellarkarte) on top, from the open data services of the
   Bayerische Vermessungsverwaltung (CC BY 4.0).
+- **Long-press the map:** shows the Gemarkung and Gemeinde at that spot and
+  detects the outline of the parcel under your finger (area, perimeter,
+  corners). One tap adds it to your parcels.
 - **Save parcels:** trace the corners on the parcel map (red cross plus
   "＋ Corner", or tap the map), record them on site with GPS, or import them.
   Each parcel has a name, Gemarkung, Flurstück number, notes, area and
@@ -29,8 +32,16 @@ in the field with GPS.
 ## Why do I have to trace the parcels myself?
 
 Bavaria publishes the parcel map openly only as an image, with no parcel
-numbers or geometry. The parcel outlines as data (ALKIS vector data, or the
-corner coordinates) are sold by the local Amt für Digitalisierung,
+numbers or geometry. Long-pressing a parcel works around this: the app
+fetches the parcel lines as a picture, fills the area around your finger up
+to the drawn lines and follows its border. That outline is only as good as the
+Parzellarkarte itself. In built-up areas, building outlines split a plot into
+pieces, so it works best for fields and forest. The Gemarkung comes from the
+open administrative boundaries service; the Flurstück number is not open
+data, so read it off the parcel map.
+
+The exact parcel outlines as data (ALKIS vector data, or the corner
+coordinates) are sold by the local Amt für Digitalisierung,
 Breitband und Vermessung or through GeodatenOnline for a small fee. They can
 be imported here: Shape/GeoPackage after converting to GeoJSON in QGIS, or
 coordinate lists directly.

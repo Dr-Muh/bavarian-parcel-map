@@ -8,3 +8,4 @@ if (view === 'walk') { click('nav-parcels'); document.querySelector('li[data-id=
 if (view === 'draw') { click('nav-new'); document.querySelector('#draw-actions .btn').click(); }
 if (view === 'menu') click('nav-menu');
 if (view === 'edit') { click('nav-parcels'); document.querySelector('li[data-id="demo1"]').click(); click('d-edit'); document.querySelectorAll('.vtx')[2]?.parentElement.click(); }
+if (view === 'probe') window.atlas.map.fire('contextmenu', { latlng: window.atlas.map.getCenter() });

@@ -26,6 +26,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 [hidden] { display: none !important; }
 
 #map { position: fixed; inset: 0 0 calc(var(--bar-h) + var(--safe-b)) 0; background: #ddd; }
+/* long press on the map opens "Parcel here": no iOS text selection or image menu */
+#map { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
 /* ---------- floating buttons ---------- */
 .fab-col { position: fixed; right: 12px; top: calc(12px + var(--safe-t)); display: flex; flex-direction: column; gap: 10px; z-index: 900; }
@@ -80,6 +82,9 @@ label.field { display: block; margin: 10px 0; font-size: 13px; color: var(--mute
 label.field input, label.field textarea, label.field select { display: block; width: 100%; margin-top: 4px; padding: 10px; font: inherit; font-size: 16px;
   color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
 label.field textarea { min-height: 70px; resize: vertical; }
+div.field { margin: 10px 0; font-size: 13px; color: var(--muted); }
+div.field b { display: block; margin-top: 4px; font-size: 16px; color: var(--fg); }
+div.field small { font-weight: normal; color: var(--muted); }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 h3 { font-size: 15px; margin: 18px 0 4px; }
 p.small, .small { font-size: 13px; color: var(--muted); line-height: 1.45; }

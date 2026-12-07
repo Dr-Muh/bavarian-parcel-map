@@ -1,6 +1,6 @@
 // Service worker: offline app shell + map tile cache.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const APP_CACHE = `app-${VERSION}`;
 const OFFLINE_TILES = 'tiles-offline';   // filled by "Save map for offline"; never trimmed
 const RUNTIME_TILES = 'tiles-runtime';   // tiles seen while browsing; trimmed
@@ -18,6 +18,7 @@ const APP_FILES = [
   './js/layers.js',
   './js/finder.js',
   './js/offline.js',
+  './js/trace.js',
   './vendor/leaflet/leaflet.js',
   './vendor/leaflet/leaflet.css',
   './icons/icon-192.png',
@@ -39,7 +40,10 @@ self.addEventListener('activate', (event) => {
 });
 
 function isTile(url) {
-  return url.hostname.endsWith('bayernwolke.de') || url.hostname === 'geoservices.bayern.de';
+  if (url.hostname.endsWith('bayernwolke.de')) return true;
+  // map tiles from the WMS use EPSG:3857; parcel tracing and Gemarkung
+  // look-ups (trace.js, EPSG:25832) are one-off requests and go straight out
+  return url.hostname === 'geoservices.bayern.de' && url.searchParams.get('CRS') !== 'EPSG:25832';
 }
 
 self.addEventListener('fetch', (event) => {

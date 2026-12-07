@@ -3,6 +3,7 @@ import * as geo from './geo.js';
 import * as io from './io.js';
 import * as offline from './offline.js';
 import * as sensors from './finder.js';
+import * as trace from './trace.js';
 import { BASEMAPS, MAX_ZOOM, basemapLayer, parcelLayer } from './layers.js';
 
 const $ = (id) => document.getElementById(id);
@@ -195,7 +196,8 @@ const FINDER_PAD = 270; // height of the finder panel
 // Bottom sheet
 // =====================================================================
 
-function openSheet(title, html, { tall = false } = {}) {
+function openSheet(title, html, { tall = false, keepProbe = false } = {}) {
+  if (!keepProbe) clearProbe();
   $('sheet-title').textContent = title;
   $('sheet-body').innerHTML = html;
   $('sheet-body').scrollTop = 0;
@@ -206,6 +208,7 @@ function openSheet(title, html, { tall = false } = {}) {
 
 function closeSheet() {
   $('sheet').hidden = true;
+  clearProbe();
   if (mode === 'normal' && focusId) {
     focusId = null;
     renderParcels();
@@ -236,8 +239,8 @@ function showList() {
           <span class="chev">›</span>
         </li>`;
     }).join('')}</ul>`
-    : `<div class="empty">No parcels yet.<br>Tap <b>＋ New</b> and trace your parcel's corners on the parcel map,
-       or import coordinates under <b>⋯ More</b>.</div>`;
+    : `<div class="empty">No parcels yet.<br><b>Long-press</b> a parcel on the map to add its outline,
+       tap <b>＋ New</b> to trace the corners yourself, or import coordinates under <b>⋯ More</b>.</div>`;
   const body = openSheet(`Parcels (${parcels.length})`, html);
   body.querySelectorAll('li[data-id]').forEach((li) => { li.onclick = () => openParcel(li.dataset.id, true); });
   if (parcels.length) {
@@ -678,6 +681,104 @@ async function markFound() {
 }
 
 // =====================================================================
+// Long press on the map: what's here? (parcel outline, Gemarkung, Gemeinde)
+// Leaflet turns a long press (iOS: tapHold, Android: native) and a right
+// click into 'contextmenu'.
+// =====================================================================
+
+const probeGroup = L.layerGroup().addTo(map);
+let probe = null; // { ctrl: AbortController }
+
+map.on('contextmenu', (e) => {
+  if (mode === 'normal') probeAt(e.latlng);
+});
+
+function clearProbe() {
+  probe?.ctrl.abort();
+  probe = null;
+  probeGroup.clearLayers();
+}
+
+async function probeAt(latlng) {
+  clearProbe();
+  if (focusId) { focusId = null; renderParcels(); }
+  const ctrl = new AbortController();
+  probe = { ctrl };
+  const at = [latlng.lat, latlng.lng];
+  L.circleMarker(at, { radius: 7, color: '#fff', weight: 2, fillColor: '#ff2d55', fillOpacity: 1, interactive: false }).addTo(probeGroup);
+
+  const u = geo.toUTM(at[0], at[1]);
+  const mine = store.all().filter((p) => p.points.length > 2 && geo.insideRing(at, p.points.map(ll)));
+  const body = openSheet('Parcel here', `
+    ${mine.map((p) => `<p class="small">Inside your parcel <a href="#" data-open="${p.id}"><b>${esc(store.displayName(p))}</b></a>.</p>`).join('')}
+    <div id="q-result"><p class="small">Looking up the parcel…</p></div>
+    <p class="small">E ${u.e.toFixed(1)} · N ${u.n.toFixed(1)} (UTM32)</p>
+  `, { keepProbe: true });
+  body.querySelectorAll('[data-open]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); openParcel(a.dataset.open); }; });
+
+  const tooFar = map.getZoom() < 15;
+  const [admin, outline] = await Promise.allSettled([
+    trace.adminAt(at[0], at[1], { signal: ctrl.signal }),
+    tooFar
+      ? Promise.reject(new trace.TraceError('zoom', 'Zoom in to the parcel (until the parcel lines show) and long-press again to get its outline.'))
+      : trace.outlineAt(at[0], at[1], { signal: ctrl.signal }),
+  ]);
+  if (probe?.ctrl !== ctrl) return; // closed or replaced meanwhile
+
+  const a = admin.status === 'fulfilled' ? admin.value : {};
+  const gemNo = a.gemarkung?.code?.replace(/^09/, ''); // '099507' -> Gemarkung 9507
+  const adminHtml = a.gemarkung || a.gemeinde
+    ? `<div class="row2">
+        <div class="field">Gemarkung<b>${esc(a.gemarkung?.name ?? '–')}${gemNo ? ` <small>(${esc(gemNo)})</small>` : ''}</b></div>
+        <div class="field">Gemeinde<b>${esc(a.gemeinde?.name ?? '–')}</b></div>
+      </div>`
+    : `<p class="small">Gemarkung unknown${admin.status === 'rejected' ? ' (no connection to the boundaries service)' : ' (outside Bavaria?)'}.</p>`;
+
+  let outlineHtml;
+  let points = null;
+  if (outline.status === 'fulfilled') {
+    points = outline.value.points;
+    const ring = points.map(ll);
+    L.polygon(ring, { color: '#ff2d55', weight: 3, dashArray: '6 6', fillOpacity: 0.12, interactive: false }).addTo(probeGroup);
+    outlineHtml = `
+      <div class="stats">
+        <div class="stat"><b>${geo.fmtArea(geo.area(ring))}</b><small>area (approx.)</small></div>
+        <div class="stat"><b>${geo.fmtDist(geo.perimeter(ring))}</b><small>perimeter</small></div>
+        <div class="stat"><b>${points.length}</b><small>corners</small></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn primary" id="q-add">＋ Add to my parcels</button>
+        <button class="btn" id="q-show">Show outline</button>
+      </div>
+      <p class="small">The outline is detected from the parcel map picture. Check it against the parcel lines and fix corners with “Edit shape” if needed.
+        The Flurstück number is not available as open data; read it on the parcel map and enter it after adding.</p>`;
+    const b = L.latLngBounds(ring);
+    if (!map.getBounds().contains(b)) showProbeOutline(b);
+  } else {
+    const err = outline.reason;
+    const msg = err?.name === 'AbortError' ? '' : err instanceof trace.TraceError ? err.message
+      : `Could not load the parcel map (${err?.message || 'no connection'}).`;
+    outlineHtml = `<p class="small">${esc(msg)}</p>
+      <div class="btn-row"><button class="btn" id="q-draw">Trace corners by hand</button></div>`;
+  }
+
+  const box = body.querySelector('#q-result');
+  if (!box) return;
+  box.innerHTML = adminHtml + outlineHtml;
+  box.querySelector('#q-draw')?.addEventListener('click', startDraw);
+  box.querySelector('#q-show')?.addEventListener('click', () => showProbeOutline(L.latLngBounds(points.map(ll))));
+  box.querySelector('#q-add')?.addEventListener('click', () => {
+    const p = store.create({ points, gemarkung: a.gemarkung?.name || '' });
+    openParcel(p.id);
+    toast('Parcel added — give it a name and the Flurstück number');
+  });
+}
+
+function showProbeOutline(bounds) {
+  map.fitBounds(bounds, { paddingTopLeft: [30, 30], paddingBottomRight: [30, Math.min(window.innerHeight * 0.55, 420)], maxZoom: 19, animate: false });
+}
+
+// =====================================================================
 // Offline maps
 // =====================================================================
 
@@ -720,6 +821,7 @@ async function showMenu() {
       <button class="btn" id="m-import">Import file…</button>
       <button class="btn" id="m-paste">Paste coordinates…</button>
     </div>
+    <p class="small">Quickest: zoom in and <b>long-press a parcel on the map</b> to see its Gemarkung and add its outline.</p>
     <p class="small">Files: GeoJSON, KML (e.g. a drawing exported from BayernAtlas), or a coordinate list (CSV/TXT, one point per line, UTM32 or lat/lng). Exact corner coordinates are available from your Amt für Digitalisierung, Breitband und Vermessung.</p>
 
     <h3>Backup</h3>

@@ -12,6 +12,7 @@
 import * as geo from '../js/geo.js';
 import * as io from '../js/io.js';
 import { lngToTileX, latToTileY, parcelUrl, tileUrlsFor } from '../js/layers.js';
+import * as trace from '../js/trace.js';
 
 const results = [];
 function test(name, fn) {
@@ -170,6 +171,94 @@ test('offline tile list covers bounds at each zoom', () => {
   const urls = tileUrlsFor([[48.13, 11.57], [48.14, 11.58]], 15, 16, ['dop'], true);
   if (urls.length < 8) throw new Error('too few urls ' + urls.length);
   eq(urls.filter((u) => u.includes('parzellar')).length, urls.length / 2);
+});
+
+// --- parcel tracing (trace.js) on synthetic pictures ---
+// a 60×60 picture: 1-px lines at x=10, x=50, y=10, y=40 form a parcel; plus a
+// dangling stub, a "label" blob and a building touching nothing inside it.
+function picture() {
+  const w = 60, h = 60, wall = new Uint8Array(w * h);
+  const set = (x, y) => { wall[y * w + x] = 1; };
+  for (let i = 0; i < 60; i++) { set(10, i); set(50, i); set(i, 10); set(i, 40); }
+  for (let x = 10; x < 25; x++) set(x, 25);                      // stub from the left line
+  for (let y = 15; y < 18; y++) for (let x = 30; x < 34; x++) set(x, y); // label
+  for (let i = 36; i <= 44; i++) { set(i, 28); set(i, 34); }       // building
+  for (let i = 28; i <= 34; i++) { set(36, i); set(44, i); }
+  return { w, h, wall };
+}
+
+test('fillRegion stays inside the lines', () => {
+  const { w, h, wall } = picture();
+  const r = trace.fillRegion(wall, w, h, 40, 20);
+  eq(r.touches, false, 'touches');
+  eq(r.minX, 11); eq(r.maxX, 49); eq(r.minY, 11); eq(r.maxY, 39);
+  eq(trace.fillRegion(wall, w, h, 5, 5).touches, true, 'outer area touches edge');
+});
+
+test('fillRegion starts next to a line when pressed on it', () => {
+  const { w, h, wall } = picture();
+  const r = trace.fillRegion(wall, w, h, 50, 20);
+  if (!r.count) throw new Error('no region');
+});
+
+test('outline follows the line centres as 4 corners', () => {
+  const { w, h, wall } = picture();
+  const r = trace.fillRegion(wall, w, h, 40, 20);
+  const ring = trace.outlineOf(r.mask, wall, w, h, 1.2);
+  eq(ring.length, 4, 'corners');
+  const key = ring.map(([x, y]) => `${x},${y}`).sort().join(' ');
+  eq(key, '10,10 10,40 50,10 50,40');
+});
+
+test('outline of an L-shaped parcel keeps the inner corner', () => {
+  const w = 40, h = 40, wall = new Uint8Array(w * h);
+  const set = (x, y) => { wall[y * w + x] = 1; };
+  // L: (5,5)-(30,5)-(30,15)-(15,15)-(15,30)-(5,30)
+  for (let x = 5; x <= 30; x++) set(x, 5);
+  for (let y = 5; y <= 15; y++) set(30, y);
+  for (let x = 15; x <= 30; x++) set(x, 15);
+  for (let y = 15; y <= 30; y++) set(15, y);
+  for (let x = 5; x <= 15; x++) set(x, 30);
+  for (let y = 5; y <= 30; y++) set(5, y);
+  const r = trace.fillRegion(wall, w, h, 8, 8);
+  const ring = trace.outlineOf(r.mask, wall, w, h, 1.2);
+  eq(ring.length, 6, 'corners');
+  // the border walk cuts inner corners diagonally, so allow one pixel there
+  for (const [x, y] of [[5, 5], [30, 5], [30, 15], [15, 15], [15, 30], [5, 30]]) {
+    if (!ring.some(([u, v]) => Math.abs(u - x) <= 1 && Math.abs(v - y) <= 1)) throw new Error(`no corner near ${x},${y}: ${JSON.stringify(ring)}`);
+  }
+});
+
+test('simplifying drops slight bends on long edges, keeps corners of small plots', () => {
+  const tol = { min: 1.2, rel: 0.006, max: 10 };
+  // 1000 × 300 px parcel whose top edge bows 4 px upwards (0.4 % of its length)
+  const big = [];
+  for (let x = 0; x <= 1000; x += 10) big.push([x, -4 * Math.sin((Math.PI * x) / 1000)]);
+  for (let y = 10; y <= 300; y += 10) big.push([1000, y]);
+  for (let x = 990; x >= 0; x -= 10) big.push([x, 300]);
+  for (let y = 290; y > 0; y -= 10) big.push([0, y]);
+  eq(trace.simplifyRing(big, tol).length, 4, 'big parcel corners');
+  // 100 × 20 px plot with a 5 px step in its long side: a real corner, kept
+  const small = [[0, 0], [50, 0], [50, 5], [100, 5], [100, 20], [0, 20]];
+  eq(trace.simplifyRing(small, tol).length, 6, 'small plot corners');
+});
+
+test('border tracing handles one-pixel necks', () => {
+  // two 3×3 blocks joined by a single diagonal pixel chain
+  const w = 12, h = 12, mask = new Uint8Array(w * h);
+  for (let y = 1; y <= 3; y++) for (let x = 1; x <= 3; x++) mask[y * w + x] = 1;
+  mask[4 * w + 4] = 1;
+  for (let y = 5; y <= 7; y++) for (let x = 5; x <= 7; x++) mask[y * w + x] = 1;
+  const ring = trace.traceBorder(mask, w, h);
+  const seen = new Set(ring.map(([x, y]) => `${x},${y}`));
+  for (const p of ['1,1', '3,3', '4,4', '7,7', '5,7', '7,5']) if (!seen.has(p)) throw new Error('missed ' + p);
+  if (ring.length > 30) throw new Error('ring too long: ' + ring.length);
+});
+
+test('parseAdmin reads Gemarkung and Gemeinde', () => {
+  const a = trace.parseAdmin(`GetFeatureInfo results:\n\nLayer 'Gemarkungsgrenze'\n  Feature DE099507:\n    code = 099507\n    name = Warngau\n\nLayer 'Gemeindegrenze'\n  Feature DE091820136136:\n    code = 09182136\n    name = Warngau\n`);
+  eq(a.gemarkung.name, 'Warngau'); eq(a.gemarkung.code, '099507'); eq(a.gemeinde.code, '09182136');
+  eq(Object.keys(trace.parseAdmin('GetFeatureInfo results:\n\n')).length, 0, 'empty');
 });
 
 const out = document.getElementById('out');
