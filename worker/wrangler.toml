@@ -1,0 +1,7 @@
+name = "grundstueck-atlas-flurstueck-check"
+main = "src/index.mjs"
+compatibility_date = "2026-12-07"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://dr-muh.github.io,http://localhost:8765"

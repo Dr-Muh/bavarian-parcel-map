@@ -48,6 +48,31 @@ Breitband und Vermessung or through GeodatenOnline for a small fee. They can
 be imported here: Shape/GeoPackage after converting to GeoJSON in QGIS, or
 coordinate lists directly.
 
+## Checking a Flurstück number
+
+The app can compare an entered Gemarkung and Flurstück number with the free
+BayernAtlas search result. Since that search does not allow browser requests
+from GitHub Pages, this optional feature uses the Cloudflare Worker in
+[`worker/`](worker/).
+
+1. Install Wrangler and sign in to your Cloudflare account.
+2. From `worker/`, set a strong shared passphrase (at least 16 characters) with
+   `npx wrangler secret put PASSPHRASE`.
+3. Deploy with `npx wrangler deploy`, then copy the Worker URL shown.
+4. In the app, open **More → Settings** and enter that Worker URL and the same
+   passphrase on each device that should use the check.
+
+The passphrase is stored in that browser's local settings, not in parcel
+exports. Everyone with the shared passphrase can use the Worker; rotate it
+with `wrangler secret put PASSPHRASE` if it is shared too widely. The Worker
+only accepts the configured app origins and only proxies
+the fixed BayernAtlas search endpoint. Search terms pass through Cloudflare
+and BayernAtlas; the parcel outline stays on the device. A matching search
+result is considered a match when its returned map coordinate falls inside
+the traced outline. Because the outline is traced from map imagery, this is a
+helpful check, not an authoritative boundary determination. If the check
+fails or cannot run, the app asks before saving without verification.
+
 ## Accuracy
 
 - The Parzellarkarte is only "conditionally suitable for measurement". In
@@ -94,11 +119,13 @@ Screenshots with demo data and a simulated GPS position:
 |---|---|
 | `js/app.js` | UI: map, parcel list and detail, drawing, finder, menu |
 | `js/geo.js` | UTM32 ↔ lat/lng, distance, bearing, area, nearest boundary |
+| `js/flurstueck-check.js` | Match BayernAtlas search candidates to parcel outlines |
 | `js/finder.js` | GPS, compass, wake lock, position averaging |
 | `js/layers.js` | Map services (WMTS/WMS) and tile URLs |
 | `js/offline.js` | Tile download for offline use |
 | `js/io.js` | Import/export: GeoJSON, KML, coordinate lists |
 | `js/store.js` | Storage on the device (localStorage) |
+| `worker/src/index.mjs` | Optional Cloudflare proxy for the free BayernAtlas search |
 | `sw.js` | Service worker: offline app and tile cache |
 
 Data: © Bayerische Vermessungsverwaltung – [geodaten.bayern.de](https://geodaten.bayern.de/opengeodata/), CC BY 4.0.

@@ -1,6 +1,6 @@
 // Service worker: offline app shell + map tile cache.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'v4';
+const VERSION = 'v6';
 const APP_CACHE = `app-${VERSION}`;
 const OFFLINE_TILES = 'tiles-offline';   // filled by "Save map for offline"; never trimmed
 const RUNTIME_TILES = 'tiles-runtime';   // tiles seen while browsing; trimmed
@@ -19,6 +19,7 @@ const APP_FILES = [
   './js/finder.js',
   './js/offline.js',
   './js/trace.js',
+  './js/flurstueck-check.js',
   './vendor/leaflet/leaflet.js',
   './vendor/leaflet/leaflet.css',
   './icons/icon-192.png',

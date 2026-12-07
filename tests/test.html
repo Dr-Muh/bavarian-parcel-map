@@ -13,10 +13,18 @@ import * as geo from '../js/geo.js';
 import * as io from '../js/io.js';
 import { lngToTileX, latToTileY, parcelUrl, tileUrlsFor } from '../js/layers.js';
 import * as trace from '../js/trace.js';
+import * as flurstueckCheck from '../js/flurstueck-check.js';
+import worker from '../worker/src/index.mjs';
 
 const results = [];
+const pending = [];
 function test(name, fn) {
-  try { fn(); results.push([name, true]); }
+  try {
+    const result = fn();
+    if (result && typeof result.then === 'function') {
+      pending.push(result.then(() => results.push([name, true])).catch((e) => results.push([name, false, e.message])));
+    } else results.push([name, true]);
+  }
   catch (e) { results.push([name, false, e.message]); }
 }
 function near(a, b, tol, what = '') {
@@ -271,6 +279,94 @@ test('parseAdmin reads Gemarkung and Gemeinde', () => {
   eq(Object.keys(trace.parseAdmin('GetFeatureInfo results:\n\n')).length, 0, 'empty');
 });
 
+test('Flurstück result matching requires the exact Gemarkung and number', () => {
+  const candidates = [
+    { attrs: { label: 'Wall (099508), 1/2 - Gde Warngau, Miesbach' } },
+    { attrs: { label: 'Warngau (099507), 1/2 - Gde Warngau, Miesbach' } },
+  ];
+  const found = flurstueckCheck.matchingParcel(candidates, {
+    gemarkung: 'Warngau', gemarkungCode: '099507', flurstueck: '1 / 2',
+  });
+  eq(found, candidates[1]);
+  eq(flurstueckCheck.matchingParcel(candidates, {
+    gemarkung: 'Warngau', gemarkungCode: '099507', flurstueck: '1',
+  }), null);
+});
+
+test('Flurstück check never sends the passphrase to a non-HTTPS URL', async () => {
+  let threw = false;
+  try {
+    await flurstueckCheck.search({
+      workerUrl: 'http://worker.example', passphrase: 'test',
+      gemarkung: 'Warngau', flurstueck: '1/2',
+    });
+  } catch (e) {
+    threw = /HTTPS/.test(e.message);
+  }
+  eq(threw, true);
+});
+
+test('Flurstück result coordinates are compared against the traced outline', () => {
+  const candidate = { attrs: { coordinate: [1305207.78, 6078605.88] } };
+  const at = flurstueckCheck.coordinateToLatLng(candidate.attrs.coordinate);
+  const around = (lat, lng) => [[lat - 0.001, lng - 0.001], [lat - 0.001, lng + 0.001], [lat + 0.001, lng + 0.001], [lat + 0.001, lng - 0.001]];
+  eq(flurstueckCheck.candidateIsInside(candidate, around(...at)), true);
+  eq(flurstueckCheck.candidateIsInside(candidate, around(at[0] + 0.1, at[1] + 0.1)), false);
+  eq(flurstueckCheck.candidateIsInside({ attrs: { coordinate: ['bad', 0] } }, around(...at)), false);
+});
+
+function workerRequest(path, { method = 'POST', origin = 'https://test.example', authorization = '', body = '{}' } = {}) {
+  const headers = { Origin: origin, Authorization: authorization };
+  return {
+    method,
+    url: `https://checker.example${path}`,
+    headers: { get: (name) => headers[name] ?? null },
+    json: async () => JSON.parse(body),
+  };
+}
+
+test('Worker requires the configured passphrase and allowed app origin', async () => {
+  const passphrase = 'a-long-test-passphrase';
+  const env = { PASSPHRASE: passphrase, ALLOWED_ORIGINS: 'https://test.example' };
+  const preflight = await worker.fetch(workerRequest('/check', { method: 'OPTIONS' }), env);
+  eq(preflight.status, 204);
+  eq(preflight.headers.get('Access-Control-Allow-Headers'), 'Authorization, Content-Type');
+  const wrongKey = await worker.fetch(workerRequest('/check', { authorization: 'Bearer wrong' }), env);
+  eq(wrongKey.status, 401);
+  const wrongOrigin = await worker.fetch(workerRequest('/check', {
+    origin: 'https://untrusted.example', authorization: `Bearer ${passphrase}`,
+  }), env);
+  eq(wrongOrigin.status, 403);
+});
+
+test('Worker proxies the exact BayernAtlas search and returns coordinates', async () => {
+  const originalFetch = globalThis.fetch;
+  const env = { PASSPHRASE: 'a-long-test-passphrase', ALLOWED_ORIGINS: 'https://test.example' };
+  let requestedUrl = '';
+  globalThis.fetch = async (url) => {
+    requestedUrl = String(url);
+    return new Response(JSON.stringify([{
+      id: 123,
+      attrs: { label: 'Warngau (099507), 1/2 - Gde Warngau, Miesbach', coordinate: [1305207.78, 6078605.88] },
+    }]), { headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const response = await worker.fetch(workerRequest('/check', {
+      authorization: `Bearer ${env.PASSPHRASE}`,
+      body: JSON.stringify({ gemarkung: 'Warngau', flurstueck: '1/2' }),
+    }), env);
+    eq(response.status, 200);
+    eq(response.headers.get('Access-Control-Allow-Origin'), 'https://test.example');
+    eq(requestedUrl, 'https://services.atlas.bayern.de/search/type/cp/searchText/Warngau%201%202');
+    const [candidate] = await response.json();
+    eq(candidate.id, '123');
+    eq(candidate.attrs.coordinate[0], 1305207.78);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+await Promise.all(pending);
 const out = document.getElementById('out');
 for (const [name, ok, msg] of results) {
   const li = document.createElement('li');

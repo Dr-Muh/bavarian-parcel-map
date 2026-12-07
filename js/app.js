@@ -4,6 +4,7 @@ import * as io from './io.js';
 import * as offline from './offline.js';
 import * as sensors from './finder.js';
 import * as trace from './trace.js';
+import * as flurstueckCheck from './flurstueck-check.js';
 import { BASEMAPS, MAX_ZOOM, basemapLayer, parcelLayer } from './layers.js';
 
 const $ = (id) => document.getElementById(id);
@@ -331,7 +332,38 @@ function openParcel(id, fit = false) {
     notes: $('d-notes').value,
     color: $('d-color').value,
   });
-  ['d-name', 'd-gem', 'd-flst', 'd-notes', 'd-color'].forEach((k) => { body.querySelector('#' + k).onchange = () => { save(); $('sheet-title').textContent = store.displayName(store.get(id)); updateAtlasLink(); }; });
+  ['d-name', 'd-gem', 'd-flst', 'd-notes', 'd-color'].forEach((k) => {
+    body.querySelector('#' + k).onchange = async () => {
+      if (k === 'd-gem' || k === 'd-flst') {
+        const current = store.get(id);
+        const gemarkung = $('d-gem').value.trim();
+        const flurstueck = $('d-flst').value.trim();
+        if (flurstueck && (gemarkung !== current.gemarkung || flurstueck !== current.flurstueck)) {
+          const result = await checkFlurstueck({
+            gemarkung,
+            flurstueck,
+            points: current.points.map(ll),
+          });
+          if ($('d-gem').value.trim() !== gemarkung || $('d-flst').value.trim() !== flurstueck) {
+            toast('The parcel details changed during the lookup. Leave the field to check again.');
+            return;
+          }
+          if (!result.ok) {
+            $('d-gem').value = current.gemarkung;
+            $('d-flst').value = current.flurstueck;
+            save();
+            toast('Flurstück change cancelled; the previous number was kept');
+            return;
+          }
+          if (result.verified) toast('BayernAtlas location matches this parcel outline');
+          else toast('Flurstück number saved without verification');
+        }
+      }
+      save();
+      $('sheet-title').textContent = store.displayName(store.get(id));
+      updateAtlasLink();
+    };
+  });
   // BayernAtlas opens with a marker in this parcel and searches for "Gemarkung number":
   // if the Flurstück it finds is the one with the marker, the number is right.
   const updateAtlasLink = () => {
@@ -800,12 +832,78 @@ async function probeAt(latlng) {
   box.innerHTML = adminHtml + outlineHtml;
   box.querySelector('#q-draw')?.addEventListener('click', startDraw);
   box.querySelector('#q-show')?.addEventListener('click', () => showProbeOutline(L.latLngBounds(points.map(ll))));
-  box.querySelector('#q-add')?.addEventListener('click', () => {
+  box.querySelector('#q-add')?.addEventListener('click', async (event) => {
     const flurstueck = box.querySelector('#q-flst').value.trim();
-    const p = store.create({ points, gemarkung: a.gemarkung?.name || '', flurstueck });
-    openParcel(p.id);
-    toast(flurstueck ? 'Parcel added — give it a name if you like' : 'Parcel added — give it a name and the Flurstück number');
+    const button = event.currentTarget;
+    button.disabled = true;
+    let verified = false;
+    try {
+      if (flurstueck) {
+        const result = await checkFlurstueck({
+          gemarkung: a.gemarkung?.name || '',
+          gemarkungCode: a.gemarkung?.code || '',
+          flurstueck,
+          points: points.map(ll),
+        });
+        if (!result.ok) return;
+        verified = result.verified;
+      }
+
+      if (box.querySelector('#q-flst').value.trim() !== flurstueck) {
+        toast('The Flurstück number changed. Tap Add again to save it.');
+        return;
+      }
+      const p = store.create({ points, gemarkung: a.gemarkung?.name || '', flurstueck });
+      openParcel(p.id);
+      toast(verified
+        ? 'Parcel added — BayernAtlas location matches this outline'
+        : flurstueck
+          ? 'Parcel added — Flurstück number was not verified'
+          : 'Parcel added — give it a name and the Flurstück number');
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
   });
+}
+
+async function checkFlurstueck({ gemarkung, gemarkungCode = '', flurstueck, points }) {
+  const { parcelCheckWorkerUrl, parcelCheckPassphrase } = store.getSettings();
+  if (!parcelCheckWorkerUrl || !parcelCheckPassphrase) {
+    return {
+      ok: confirm('Automatic checking is not configured. Set up your Worker in More → Settings, or save this parcel without checking?'),
+      verified: false,
+    };
+  }
+
+  let candidates;
+  try {
+    candidates = await flurstueckCheck.search({
+      workerUrl: parcelCheckWorkerUrl,
+      passphrase: parcelCheckPassphrase,
+      gemarkung,
+      flurstueck,
+    });
+  } catch (err) {
+    return {
+      ok: confirm(`Could not check the Flurstück number: ${err?.message || 'unknown error'}. Save without verification?`),
+      verified: false,
+    };
+  }
+
+  const candidate = flurstueckCheck.matchingParcel(candidates, { gemarkung, gemarkungCode, flurstueck });
+  if (!candidate) {
+    return {
+      ok: confirm('BayernAtlas did not return this exact Gemarkung and Flurstück number. Check the entry. Save it anyway without verification?'),
+      verified: false,
+    };
+  }
+  if (!flurstueckCheck.candidateIsInside(candidate, points)) {
+    return {
+      ok: confirm('BayernAtlas found this Flurstück, but its mapped point is outside the traced outline. The traced shape can be approximate. Check the parcel carefully. Save it anyway?'),
+      verified: false,
+    };
+  }
+  return { ok: true, verified: true };
 }
 
 function showProbeOutline(bounds) {
@@ -883,6 +981,10 @@ async function showMenu() {
       <label class="field">Averaging time (s)<input id="m-avg" type="number" min="3" max="120" step="1" value="${settings.averagingSeconds}"></label>
     </div>
     <p class="small">Declination corrects the phone compass from magnetic to true north (Bavaria 2026: about 4–5° east).</p>
+    <h3>Automatic Flurstück check</h3>
+    <label class="field">Your Cloudflare Worker URL<input id="m-check-url" type="url" autocomplete="url" value="${esc(settings.parcelCheckWorkerUrl || '')}" placeholder="https://your-worker.workers.dev"></label>
+    <label class="field">Shared passphrase<input id="m-check-key" type="password" autocomplete="new-password" value="${esc(settings.parcelCheckPassphrase || '')}"></label>
+    <p class="small">Use only your own Worker URL and its app-specific passphrase, not a Cloudflare account token. Saved in this browser's local settings, not in parcel exports. The passphrase is sent to your Worker over HTTPS. The parcel outline is compared on this device and is not sent to the Worker.</p>
     <div class="btn-row"><button class="btn" id="m-update">Check for updates</button></div>
     <p class="small" id="m-version">Loads the newest version of the app. Your parcels and saved maps are kept.</p>
 
@@ -913,6 +1015,8 @@ async function showMenu() {
     showMenu();
   };
   $('m-decl').onchange = (e) => { store.setSettings({ declination: Number(e.target.value) || 0 }); settings = store.getSettings(); sensors.setDeclination(settings.declination); };
+  $('m-check-url').onchange = (e) => { store.setSettings({ parcelCheckWorkerUrl: e.target.value.trim() }); settings = store.getSettings(); };
+  $('m-check-key').onchange = (e) => { store.setSettings({ parcelCheckPassphrase: e.target.value }); settings = store.getSettings(); };
   $('m-update').onclick = (e) => updateApp(e.target);
   appVersion().then((v) => { const el = body.querySelector('#m-version'); if (v && el) el.textContent += ` Installed: ${v}.`; });
   $('m-avg').onchange = (e) => { store.setSettings({ averagingSeconds: Math.min(120, Math.max(3, Number(e.target.value) || 20)) }); settings = store.getSettings(); };
