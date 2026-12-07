@@ -221,6 +221,7 @@ function openSheet(title, html, { tall = false, keepProbe = false } = {}) {
   $('sheet-body').innerHTML = html;
   $('sheet-body').scrollTop = 0;
   $('sheet').classList.toggle('tall', tall);
+  $('sheet').classList.remove('mini');
   $('sheet').hidden = false;
   return $('sheet-body');
 }
@@ -235,7 +236,16 @@ function closeSheet() {
 }
 
 $('sheet-close').onclick = closeSheet;
-$('sheet-grip').onclick = () => $('sheet').classList.toggle('tall');
+// mini: only the title and the main buttons, so the map above stays visible
+function setSheetMini(on) {
+  $('sheet').classList.toggle('mini', on);
+  if (on) { $('sheet').classList.remove('tall'); $('sheet-body').scrollTop = 0; }
+}
+$('sheet-grip').onclick = () => {
+  if ($('sheet').classList.contains('mini')) setSheetMini(false);
+  else $('sheet').classList.toggle('tall');
+};
+$('sheet-title').onclick = () => { if ($('sheet').classList.contains('mini')) setSheetMini(false); };
 
 // =====================================================================
 // Parcel list
@@ -900,18 +910,19 @@ async function probeAt(latlng, { result = null } = {}) {
         <div class="stat"><b>${geo.fmtDist(geo.perimeter(ring))}</b><small>perimeter</small></div>
         <div class="stat"><b>${points.length}</b><small>corners</small></div>
       </div>
-      <div class="btn-row">
       <label class="field">Flurstück-Nr.<input id="q-flst" inputmode="text" autocomplete="off" placeholder="e.g. 1234/5" value="${esc(result?.flurstueck ?? '')}"></label>
-      <div class="btn-row">
+      <div class="btn-row keep-mini">
         <button class="btn primary" id="q-add">＋ Add to my parcels</button>
-        <button class="btn" id="q-show">Show outline</button>
+        <button class="btn hide-mini" id="q-show">Show outline</button>
+        <button class="btn only-mini" id="q-details">Details ▴</button>
       </div>
       <p class="small">The outline is detected from the parcel map picture. Check it against the parcel lines and fix corners with “Edit shape” if needed.</p>
       ${result
     ? '<p class="small">Found with the BayernAtlas search. The red dot is the point BayernAtlas gives for this Flurstück; the outline is the parcel around it.</p>'
     : '<p class="small">Bavaria does not publish Flurstück numbers as open data, so the app cannot fill it in. You find it on your Grundsteuerbescheid or Grundbuchauszug, by tapping the parcel in <a href="https://geoportal.bayern.de/bayernatlas/" target="_blank" rel="noopener">BayernAtlas</a>, or search the number directly with “＋ New”. It is then shown inside the parcel on the map.</p>'}`;
     const b = L.latLngBounds(ring);
-    if (result || !map.getBounds().contains(b)) showProbeOutline(b);
+    if (result) showProbeOutline(b, { mini: true });
+    else if (!map.getBounds().contains(b)) showProbeOutline(b);
   } else {
     const err = outline.reason;
     const msg = err?.name === 'AbortError' ? '' : err instanceof trace.TraceError ? err.message
@@ -926,7 +937,8 @@ async function probeAt(latlng, { result = null } = {}) {
   box.querySelector('#q-draw')?.addEventListener('click', () => startDraw(result
     ? { gemarkung: result.gemarkung, flurstueck: result.flurstueck }
     : {}));
-  box.querySelector('#q-show')?.addEventListener('click', () => showProbeOutline(L.latLngBounds(points.map(ll))));
+  box.querySelector('#q-show')?.addEventListener('click', () => showProbeOutline(L.latLngBounds(points.map(ll)), { mini: true }));
+  box.querySelector('#q-details')?.addEventListener('click', () => setSheetMini(false));
   box.querySelector('#q-add')?.addEventListener('click', async (event) => {
     const flurstueck = box.querySelector('#q-flst').value.trim();
     const button = event.currentTarget;
@@ -1003,8 +1015,11 @@ async function checkFlurstueck({ gemarkung, gemarkungCode = '', flurstueck, poin
   return { ok: true, verified: true };
 }
 
-function showProbeOutline(bounds) {
-  map.fitBounds(bounds, { paddingTopLeft: [30, 30], paddingBottomRight: [30, Math.min(window.innerHeight * 0.55, 420)], maxZoom: 19, animate: false });
+// mini: shrink the sheet to its title and buttons so the outline gets the screen
+function showProbeOutline(bounds, { mini = false } = {}) {
+  if (mini) setSheetMini(true);
+  const bottom = mini ? 190 : Math.min(window.innerHeight * 0.55, 420); // sheet + bottom bar
+  map.fitBounds(bounds, { paddingTopLeft: [30, 30], paddingBottomRight: [30, bottom], maxZoom: 19, animate: false });
 }
 
 // =====================================================================
