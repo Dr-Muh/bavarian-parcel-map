@@ -293,6 +293,22 @@ test('Flurstück result matching requires the exact Gemarkung and number', () =>
   }), null);
 });
 
+test('Flurstück search results: exact matches first, other results kept, non-parcels dropped', () => {
+  const coordinate = [1305207.78, 6078605.88];
+  const results = flurstueckCheck.parcelResults([
+    { attrs: { label: 'Warngau (099507), 1/20 - Gde Warngau, Miesbach', coordinate } },
+    { attrs: { label: 'Warngau (099507), 1/2 - Gde Warngau, Miesbach', coordinate } },
+    { attrs: { label: 'Warngau, Miesbach (Gemeinde)', coordinate } },
+    { attrs: { label: 'Wall (099508), 1/2 - Gde Warngau, Miesbach', coordinate: null } },
+  ], { gemarkung: 'warngau', flurstueck: '1 / 2' });
+  eq(results.length, 2);
+  eq(results[0].flurstueck, '1/2'); eq(results[0].exact, true);
+  eq(results[0].gemarkungCode, '099507'); eq(results[0].gemeinde, 'Warngau, Miesbach');
+  eq(results[1].flurstueck, '1/20'); eq(results[1].exact, false);
+  eq(results[0].latlng.length, 2);
+  eq(flurstueckCheck.parseLabel('Hauptstraße 1, Warngau'), null);
+});
+
 test('Flurstück check never sends the passphrase to a non-HTTPS URL', async () => {
   let threw = false;
   try {

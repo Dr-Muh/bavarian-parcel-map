@@ -13,6 +13,9 @@ in the field with GPS.
 - **Long-press the map:** shows the Gemarkung and Gemeinde at that spot and
   detects the outline of the parcel under your finger (area, perimeter,
   corners). One tap adds it to your parcels.
+- **Search a Flurstück number:** "＋ New" → Gemarkung and Flurstück number
+  jumps to the parcel and detects its outline, ready to add (needs your own
+  Worker, see below).
 - **Save parcels:** trace the corners on the parcel map (red cross plus
   "＋ Corner", or tap the map), record them on site with GPS, or import them.
   Each parcel has a name, Gemarkung, Flurstück number, notes, area and
@@ -48,9 +51,12 @@ Breitband und Vermessung or through GeodatenOnline for a small fee. They can
 be imported here: Shape/GeoPackage after converting to GeoJSON in QGIS, or
 coordinate lists directly.
 
-## Checking a Flurstück number
+## Searching and checking a Flurstück number
 
-The app can compare an entered Gemarkung and Flurstück number with the free
+With the Worker set up, "＋ New" searches a Gemarkung and Flurstück number
+directly: the app moves to the point BayernAtlas returns, detects the parcel
+outline around it and offers to add it with the number already filled in.
+The app can also compare an entered Gemarkung and Flurstück number with the free
 BayernAtlas search result. Since that search does not allow browser requests
 from GitHub Pages, this optional feature uses the Cloudflare Worker in
 [`worker/`](worker/).

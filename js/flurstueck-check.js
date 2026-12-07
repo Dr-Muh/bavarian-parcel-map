@@ -64,16 +64,50 @@ function normalizeNumber(value) {
   return String(value ?? '').replace(/\s+/g, '');
 }
 
+/**
+ * Splits a BayernAtlas parcel label such as
+ * 'Warngau (099507), 1/2 - Gde Warngau, Miesbach' into its parts; null for other results.
+ */
+export function parseLabel(label) {
+  const match = /^(.+?)\s+\((\d+)\),\s*(.*?)\s+-\s*Gde\s+(.*)$/i.exec(String(label ?? '').trim());
+  if (!match) return null;
+  return {
+    gemarkung: match[1].trim(),
+    gemarkungCode: match[2],
+    flurstueck: match[3].replace(/\s+/g, ''),
+    gemeinde: match[4].trim(),
+  };
+}
+
 export function matchingParcel(candidates, { gemarkung, gemarkungCode, flurstueck }) {
   const expectedName = normalizeText(gemarkung);
   const expectedNumber = normalizeNumber(flurstueck);
   return candidates.find((candidate) => {
-    const label = candidate?.attrs?.label;
-    const match = /^(.+?)\s+\((\d+)\),\s*(.*?)\s+-\s*Gde\b/i.exec(label || '');
-    if (!match || normalizeNumber(match[3]) !== expectedNumber) return false;
-    if (gemarkungCode) return match[2] === gemarkungCode;
-    return normalizeText(match[1]) === expectedName;
+    const parsed = parseLabel(candidate?.attrs?.label);
+    if (!parsed || normalizeNumber(parsed.flurstueck) !== expectedNumber) return false;
+    if (gemarkungCode) return parsed.gemarkungCode === gemarkungCode;
+    return normalizeText(parsed.gemarkung) === expectedName;
   }) ?? null;
+}
+
+/**
+ * Parcel results of a search, usable for jumping to them on the map: exact
+ * matches of the entered Gemarkung and number first, then the other parcels.
+ * Each: { gemarkung, gemarkungCode, flurstueck, gemeinde, label, latlng, exact }.
+ */
+export function parcelResults(candidates, { gemarkung, flurstueck }) {
+  const expectedName = normalizeText(gemarkung);
+  const expectedNumber = normalizeNumber(flurstueck);
+  const results = [];
+  for (const candidate of candidates) {
+    const parsed = parseLabel(candidate?.attrs?.label);
+    const latlng = coordinateToLatLng(candidate?.attrs?.coordinate);
+    if (!parsed || !latlng) continue;
+    const exact = normalizeNumber(parsed.flurstueck) === expectedNumber
+      && normalizeText(parsed.gemarkung) === expectedName;
+    results.push({ ...parsed, label: candidate.attrs.label, latlng, exact });
+  }
+  return results.sort((a, b) => Number(b.exact) - Number(a.exact));
 }
 
 export function coordinateToLatLng(coordinate) {

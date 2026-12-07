@@ -1,6 +1,6 @@
 // Service worker: offline app shell + map tile cache.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'v7';
+const VERSION = 'v8';
 const APP_CACHE = `app-${VERSION}`;
 const OFFLINE_TILES = 'tiles-offline';   // filled by "Save map for offline"; never trimmed
 const RUNTIME_TILES = 'tiles-runtime';   // tiles seen while browsing; trimmed

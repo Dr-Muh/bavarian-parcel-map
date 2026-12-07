@@ -259,7 +259,7 @@ function showList() {
         </li>`;
     }).join('')}</ul>`
     : `<div class="empty">No parcels yet.<br><b>Long-press</b> a parcel on the map to add its outline,
-       tap <b>＋ New</b> to trace the corners yourself, or import coordinates under <b>⋯ More</b>.</div>`;
+       tap <b>＋ New</b> to search a Flurstück number or trace the corners yourself, or import coordinates under <b>⋯ More</b>.</div>`;
   const body = openSheet(`Parcels (${parcels.length})`, html);
   body.querySelectorAll('li[data-id]').forEach((li) => { li.onclick = () => openParcel(li.dataset.id, true); });
   if (parcels.length) {
@@ -406,7 +406,7 @@ function slug(s) {
 
 const editGroup = L.layerGroup().addTo(map);
 
-$('nav-new').onclick = () => { if (mode === 'normal') startDraw(); };
+$('nav-new').onclick = () => { if (mode === 'normal') showAddParcel(); };
 
 function setMode(m) {
   mode = m;
@@ -444,9 +444,10 @@ function vertexIcon(sel) {
 
 // ---- new parcel ----
 
-function startDraw() {
+// meta: fields for the new parcel known in advance (gemarkung, flurstueck)
+function startDraw(meta = {}) {
   closeSheet();
-  draw = { points: [] };
+  draw = { points: [], meta };
   setMode('draw');
   if (map.getZoom() < 16) toast('Zoom in to your parcel first — the parcel lines appear from about zoom 15.', 4500);
   renderDraw();
@@ -484,10 +485,10 @@ function addDrawGPS() {
 }
 
 function finishDraw() {
-  const p = store.create({ points: draw.points });
+  const p = store.create({ ...draw.meta, points: draw.points });
   cancelDraw();
   openParcel(p.id);
-  toast('Parcel saved — add a name and the Flurstück number');
+  toast(p.flurstueck ? 'Parcel saved' : 'Parcel saved — add a name and the Flurstück number');
 }
 
 function cancelDraw() {
@@ -744,6 +745,91 @@ async function markFound() {
 }
 
 // =====================================================================
+// ＋ New: search a Flurstück number, or trace the corners by hand
+// =====================================================================
+
+function showAddParcel() {
+  const configured = Boolean(settings.parcelCheckWorkerUrl && settings.parcelCheckPassphrase);
+  const body = openSheet('Add parcel', `
+    <h3>Search by Flurstück number</h3>
+    <form id="a-form">
+      <div class="row2">
+        <label class="field">Gemarkung<input id="a-gem" autocomplete="off" placeholder="e.g. Warngau" value="${esc(settings.lastGemarkung || '')}"></label>
+        <label class="field">Flurstück-Nr.<input id="a-flst" autocomplete="off" inputmode="text" placeholder="e.g. 1234/5" enterkeyhint="search"></label>
+      </div>
+      <div class="btn-row">
+        <button class="btn primary" id="a-search" type="submit"${configured ? '' : ' disabled'}>Search</button>
+        <a class="btn" id="a-atlas" target="_blank" rel="noopener" href="https://atlas.bayern.de/">BayernAtlas ↗</a>
+      </div>
+    </form>
+    <div id="a-results">${configured
+    ? '<p class="small">Jumps to the parcel and detects its outline, ready to add.</p>'
+    : '<p class="small">The direct search needs your Worker: set it up under ⋯ More → Settings. Until then, “BayernAtlas ↗” opens the search there; long-press the parcel here afterwards.</p>'}</div>
+    <h3>Other ways</h3>
+    <div class="btn-row">
+      <button class="btn" id="a-draw">Trace corners by hand</button>
+      <button class="btn" id="a-import">Import file…</button>
+    </div>
+    <p class="small">Or zoom in and <b>long-press a parcel</b> on the map to detect its outline.</p>
+  `);
+
+  const query = () => ({ gemarkung: $('a-gem').value.trim(), flurstueck: $('a-flst').value.trim() });
+  $('a-atlas').onclick = (ev) => {
+    const { gemarkung, flurstueck } = query();
+    ev.currentTarget.href = bayernAtlasUrl({ query: `${gemarkung} ${flurstueck}`.trim() });
+  };
+  $('a-draw').onclick = () => startDraw();
+  $('a-import').onclick = () => $('file-input').click();
+  body.querySelector('#a-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const { gemarkung, flurstueck } = query();
+    if (!gemarkung || !flurstueck) return toast('Enter a Gemarkung and a Flurstück number');
+    store.setSettings({ lastGemarkung: gemarkung });
+    settings = store.getSettings();
+    const out = $('a-results');
+    const button = $('a-search');
+    button.disabled = true;
+    out.innerHTML = '<p class="small">Searching…</p>';
+    try {
+      const candidates = await flurstueckCheck.search({
+        workerUrl: settings.parcelCheckWorkerUrl,
+        passphrase: settings.parcelCheckPassphrase,
+        gemarkung,
+        flurstueck,
+      });
+      if (!out.isConnected) return; // sheet closed meanwhile
+      const results = flurstueckCheck.parcelResults(candidates, { gemarkung, flurstueck });
+      const exact = results.filter((r) => r.exact);
+      if (exact.length === 1) return goToFlurstueck(exact[0]);
+      out.innerHTML = results.length
+        ? `<p class="small">${exact.length ? 'Several parcels match. Pick one:' : 'No exact match. Similar results:'}</p>
+           <ul class="list">${results.map((r, i) => `<li data-i="${i}">
+              <div class="grow">
+                <div class="title">${esc(r.flurstueck)} · ${esc(r.gemarkung)}</div>
+                <div class="meta">Gemarkung ${esc(r.gemarkungCode.replace(/^09/, ''))} · Gde ${esc(r.gemeinde)}</div>
+              </div>
+              <span class="chev">›</span>
+            </li>`).join('')}</ul>`
+        : '<p class="small">No parcel found. Check the spelling of the Gemarkung and the number (e.g. 1234/5).</p>';
+      out.querySelectorAll('li[data-i]').forEach((li) => { li.onclick = () => goToFlurstueck(results[Number(li.dataset.i)]); });
+    } catch (err) {
+      if (out.isConnected) out.innerHTML = `<p class="small">Search failed: ${esc(err?.message || 'unknown error')}</p>`;
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  };
+}
+
+/** Centre the search result above the bottom sheet, then detect the parcel there. */
+function goToFlurstueck(result) {
+  const z = Math.max(map.getZoom(), 18);
+  const sheetHalf = Math.min(window.innerHeight * 0.55, 420) / 2;
+  const center = map.unproject(map.project(result.latlng, z).add([0, sheetHalf]), z);
+  map.setView(center, z, { animate: false });
+  probeAt(L.latLng(result.latlng), { result });
+}
+
+// =====================================================================
 // Long press on the map: what's here? (parcel outline, Gemarkung, Gemeinde)
 // Leaflet turns a long press (iOS: tapHold, Android: native) and a right
 // click into 'contextmenu'.
@@ -762,7 +848,8 @@ function clearProbe() {
   probeGroup.clearLayers();
 }
 
-async function probeAt(latlng) {
+// result: a Flurstück search result (flurstueck-check.parcelResults) that led here
+async function probeAt(latlng, { result = null } = {}) {
   clearProbe();
   if (focusId) { focusId = null; renderParcels(); }
   const ctrl = new AbortController();
@@ -772,7 +859,7 @@ async function probeAt(latlng) {
 
   const u = geo.toUTM(at[0], at[1]);
   const mine = store.all().filter((p) => p.points.length > 2 && geo.insideRing(at, p.points.map(ll)));
-  const body = openSheet('Parcel here', `
+  const body = openSheet(result ? `Flurstück ${result.flurstueck}` : 'Parcel here', `
     ${mine.map((p) => `<p class="small">Inside your parcel <a href="#" data-open="${p.id}"><b>${esc(store.displayName(p))}</b></a>.</p>`).join('')}
     <div id="q-result"><p class="small">Looking up the parcel…</p></div>
     <p class="small">E ${u.e.toFixed(1)} · N ${u.n.toFixed(1)} (UTM32)</p>
@@ -788,7 +875,11 @@ async function probeAt(latlng) {
   ]);
   if (probe?.ctrl !== ctrl) return; // closed or replaced meanwhile
 
-  const a = admin.status === 'fulfilled' ? admin.value : {};
+  const a = admin.status === 'fulfilled' ? { ...admin.value } : {};
+  if (result) {
+    a.gemarkung ??= { name: result.gemarkung, code: result.gemarkungCode };
+    a.gemeinde ??= { name: result.gemeinde };
+  }
   const gemNo = a.gemarkung?.code?.replace(/^09/, ''); // '099507' -> Gemarkung 9507
   const adminHtml = a.gemarkung || a.gemeinde
     ? `<div class="row2">
@@ -810,15 +901,17 @@ async function probeAt(latlng) {
         <div class="stat"><b>${points.length}</b><small>corners</small></div>
       </div>
       <div class="btn-row">
-      <label class="field">Flurstück-Nr.<input id="q-flst" inputmode="text" autocomplete="off" placeholder="e.g. 1234/5"></label>
+      <label class="field">Flurstück-Nr.<input id="q-flst" inputmode="text" autocomplete="off" placeholder="e.g. 1234/5" value="${esc(result?.flurstueck ?? '')}"></label>
       <div class="btn-row">
         <button class="btn primary" id="q-add">＋ Add to my parcels</button>
         <button class="btn" id="q-show">Show outline</button>
       </div>
       <p class="small">The outline is detected from the parcel map picture. Check it against the parcel lines and fix corners with “Edit shape” if needed.</p>
-      <p class="small">Bavaria does not publish Flurstück numbers as open data, so the app cannot fill it in. You find it on your Grundsteuerbescheid or Grundbuchauszug, or by tapping the parcel in <a href="https://geoportal.bayern.de/bayernatlas/" target="_blank" rel="noopener">BayernAtlas</a>. It is then shown inside the parcel on the map.</p>`;
+      ${result
+    ? '<p class="small">Found with the BayernAtlas search. The red dot is the point BayernAtlas gives for this Flurstück; the outline is the parcel around it.</p>'
+    : '<p class="small">Bavaria does not publish Flurstück numbers as open data, so the app cannot fill it in. You find it on your Grundsteuerbescheid or Grundbuchauszug, by tapping the parcel in <a href="https://geoportal.bayern.de/bayernatlas/" target="_blank" rel="noopener">BayernAtlas</a>, or search the number directly with “＋ New”. It is then shown inside the parcel on the map.</p>'}`;
     const b = L.latLngBounds(ring);
-    if (!map.getBounds().contains(b)) showProbeOutline(b);
+    if (result || !map.getBounds().contains(b)) showProbeOutline(b);
   } else {
     const err = outline.reason;
     const msg = err?.name === 'AbortError' ? '' : err instanceof trace.TraceError ? err.message
@@ -830,7 +923,9 @@ async function probeAt(latlng) {
   const box = body.querySelector('#q-result');
   if (!box) return;
   box.innerHTML = adminHtml + outlineHtml;
-  box.querySelector('#q-draw')?.addEventListener('click', startDraw);
+  box.querySelector('#q-draw')?.addEventListener('click', () => startDraw(result
+    ? { gemarkung: result.gemarkung, flurstueck: result.flurstueck }
+    : {}));
   box.querySelector('#q-show')?.addEventListener('click', () => showProbeOutline(L.latLngBounds(points.map(ll))));
   box.querySelector('#q-add')?.addEventListener('click', async (event) => {
     const flurstueck = box.querySelector('#q-flst').value.trim();
@@ -838,15 +933,17 @@ async function probeAt(latlng) {
     button.disabled = true;
     let verified = false;
     try {
-      if (flurstueck) {
-        const result = await checkFlurstueck({
+      if (result && flurstueck === result.flurstueck && geo.insideRing(result.latlng, points.map(ll))) {
+        verified = true; // the search result that led here lies in this outline
+      } else if (flurstueck) {
+        const check = await checkFlurstueck({
           gemarkung: a.gemarkung?.name || '',
           gemarkungCode: a.gemarkung?.code || '',
           flurstueck,
           points: points.map(ll),
         });
-        if (!result.ok) return;
-        verified = result.verified;
+        if (!check.ok) return;
+        verified = check.verified;
       }
 
       if (box.querySelector('#q-flst').value.trim() !== flurstueck) {
@@ -948,16 +1045,9 @@ $('nav-menu').onclick = () => { if (mode === 'normal') showMenu(); };
 
 async function showMenu() {
   const body = openSheet('More', `
-    <h3>Find a Flurstück</h3>
-    <div class="row2">
-      <label class="field">Gemarkung<input id="m-s-gem" autocomplete="off" placeholder="e.g. Warngau"></label>
-      <label class="field">Flurstück-Nr.<input id="m-s-flst" autocomplete="off" placeholder="e.g. 1234/5"></label>
-    </div>
-    <div class="btn-row"><button class="btn" id="m-search">Search in BayernAtlas ↗</button></div>
-    <p class="small">Opens the free Flurstück search of BayernAtlas. Then long-press the parcel here to add it.</p>
-
     <h3>Add parcels</h3>
     <div class="btn-row">
+      <button class="btn" id="m-search">Search Flurstück…</button>
       <button class="btn" id="m-import">Import file…</button>
       <button class="btn" id="m-paste">Paste coordinates…</button>
     </div>
@@ -999,11 +1089,7 @@ async function showMenu() {
 
   $('m-import').onclick = () => $('file-input').click();
   $('m-paste').onclick = showPaste;
-  $('m-search').onclick = () => {
-    const query = `${$('m-s-gem').value.trim()} ${$('m-s-flst').value.trim()}`.trim();
-    if (!query) return toast('Enter a Gemarkung and a Flurstück number');
-    window.open(bayernAtlasUrl({ query }), '_blank', 'noopener');
-  };
+  $('m-search').onclick = showAddParcel;
   $('m-export').onclick = () => {
     const all = store.all();
     if (!all.length) return toast('Nothing to export yet');
