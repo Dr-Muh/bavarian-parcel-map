@@ -144,6 +144,13 @@ function renderParcels() {
     }).addTo(parcelGroup);
     if (mode === 'normal') poly.on('click', () => openParcel(p.id));
 
+    if (p.flurstueck && z >= 15 && p.points.length > 2) {
+      L.marker(labelPointOf(p), {
+        icon: L.divIcon({ className: '', html: `<span class="flst-lbl" style="--c:${esc(p.color || '#ff3b30')}">${esc(p.flurstueck)}</span>`, iconSize: [0, 0] }),
+        interactive: false,
+      }).addTo(parcelGroup);
+    }
+
     const labelled = z >= 17 || (p.id === focusId && z >= 15);
     p.points.forEach((pt, i) => {
       if (pt.measured) {
@@ -159,6 +166,17 @@ function renderParcels() {
       }
     });
   }
+}
+
+// label positions, recomputed only when a parcel changes
+const labelCache = new Map();
+function labelPointOf(p) {
+  const key = p.points.map((q) => `${q.lat},${q.lng}`).join(';');
+  const hit = labelCache.get(p.id);
+  if (hit?.key === key) return hit.pt;
+  const pt = geo.labelPoint(p.points.map(ll));
+  labelCache.set(p.id, { key, pt });
+  return pt;
 }
 
 function cornerLabel(pt, i) {
@@ -292,6 +310,8 @@ function openParcel(id, fit = false) {
       <label class="field">Gemarkung<input id="d-gem" value="${esc(p.gemarkung)}"></label>
       <label class="field">Flurstück-Nr.<input id="d-flst" value="${esc(p.flurstueck)}" inputmode="text"></label>
     </div>
+    <div class="btn-row"><a class="btn" id="d-atlas" target="_blank" rel="noopener">Check in BayernAtlas ↗</a></div>
+    <p class="small" id="d-atlas-hint"></p>
     <label class="field">Notes<textarea id="d-notes">${esc(p.notes)}</textarea></label>
     <h3>Corners</h3>
     <p class="small">Tap a corner to navigate to it. Coordinates are UTM32 (ETRS89), the system used by the Bavarian cadastre.</p>
@@ -311,7 +331,18 @@ function openParcel(id, fit = false) {
     notes: $('d-notes').value,
     color: $('d-color').value,
   });
-  ['d-name', 'd-gem', 'd-flst', 'd-notes', 'd-color'].forEach((k) => { body.querySelector('#' + k).onchange = () => { save(); $('sheet-title').textContent = store.displayName(store.get(id)); }; });
+  ['d-name', 'd-gem', 'd-flst', 'd-notes', 'd-color'].forEach((k) => { body.querySelector('#' + k).onchange = () => { save(); $('sheet-title').textContent = store.displayName(store.get(id)); updateAtlasLink(); }; });
+  // BayernAtlas opens with a marker in this parcel and searches for "Gemarkung number":
+  // if the Flurstück it finds is the one with the marker, the number is right.
+  const updateAtlasLink = () => {
+    const q = store.get(id);
+    const at = q.points.length > 2 ? labelPointOf(q) : null;
+    $('d-atlas').href = bayernAtlasUrl({ at, query: q.flurstueck ? `${q.gemarkung} ${q.flurstueck}`.trim() : '' });
+    $('d-atlas-hint').textContent = q.flurstueck
+      ? 'Opens BayernAtlas with a marker in this parcel and searches for the Gemarkung and Flurstück number. If the Flurstück it finds is the one with the marker, the number is right.'
+      : 'Opens BayernAtlas with a marker in this parcel. Click the parcel there to see its Flurstück number.';
+  };
+  updateAtlasLink();
 
   $('d-find').onclick = () => startFinder(id, firstUnfound(p), 'corner');
   $('d-walk').onclick = () => startFinder(id, 0, 'line');
@@ -747,11 +778,13 @@ async function probeAt(latlng) {
         <div class="stat"><b>${points.length}</b><small>corners</small></div>
       </div>
       <div class="btn-row">
+      <label class="field">Flurstück-Nr.<input id="q-flst" inputmode="text" autocomplete="off" placeholder="e.g. 1234/5"></label>
+      <div class="btn-row">
         <button class="btn primary" id="q-add">＋ Add to my parcels</button>
         <button class="btn" id="q-show">Show outline</button>
       </div>
-      <p class="small">The outline is detected from the parcel map picture. Check it against the parcel lines and fix corners with “Edit shape” if needed.
-        The Flurstück number is not available as open data; read it on the parcel map and enter it after adding.</p>`;
+      <p class="small">The outline is detected from the parcel map picture. Check it against the parcel lines and fix corners with “Edit shape” if needed.</p>
+      <p class="small">Bavaria does not publish Flurstück numbers as open data, so the app cannot fill it in. You find it on your Grundsteuerbescheid or Grundbuchauszug, or by tapping the parcel in <a href="https://geoportal.bayern.de/bayernatlas/" target="_blank" rel="noopener">BayernAtlas</a>. It is then shown inside the parcel on the map.</p>`;
     const b = L.latLngBounds(ring);
     if (!map.getBounds().contains(b)) showProbeOutline(b);
   } else {
@@ -768,9 +801,10 @@ async function probeAt(latlng) {
   box.querySelector('#q-draw')?.addEventListener('click', startDraw);
   box.querySelector('#q-show')?.addEventListener('click', () => showProbeOutline(L.latLngBounds(points.map(ll))));
   box.querySelector('#q-add')?.addEventListener('click', () => {
-    const p = store.create({ points, gemarkung: a.gemarkung?.name || '' });
+    const flurstueck = box.querySelector('#q-flst').value.trim();
+    const p = store.create({ points, gemarkung: a.gemarkung?.name || '', flurstueck });
     openParcel(p.id);
-    toast('Parcel added — give it a name and the Flurstück number');
+    toast(flurstueck ? 'Parcel added — give it a name if you like' : 'Parcel added — give it a name and the Flurstück number');
   });
 }
 
@@ -816,6 +850,14 @@ $('nav-menu').onclick = () => { if (mode === 'normal') showMenu(); };
 
 async function showMenu() {
   const body = openSheet('More', `
+    <h3>Find a Flurstück</h3>
+    <div class="row2">
+      <label class="field">Gemarkung<input id="m-s-gem" autocomplete="off" placeholder="e.g. Warngau"></label>
+      <label class="field">Flurstück-Nr.<input id="m-s-flst" autocomplete="off" placeholder="e.g. 1234/5"></label>
+    </div>
+    <div class="btn-row"><button class="btn" id="m-search">Search in BayernAtlas ↗</button></div>
+    <p class="small">Opens the free Flurstück search of BayernAtlas. Then long-press the parcel here to add it.</p>
+
     <h3>Add parcels</h3>
     <div class="btn-row">
       <button class="btn" id="m-import">Import file…</button>
@@ -853,6 +895,11 @@ async function showMenu() {
 
   $('m-import').onclick = () => $('file-input').click();
   $('m-paste').onclick = showPaste;
+  $('m-search').onclick = () => {
+    const query = `${$('m-s-gem').value.trim()} ${$('m-s-flst').value.trim()}`.trim();
+    if (!query) return toast('Enter a Gemarkung and a Flurstück number');
+    window.open(bayernAtlasUrl({ query }), '_blank', 'noopener');
+  };
   $('m-export').onclick = () => {
     const all = store.all();
     if (!all.length) return toast('Nothing to export yet');
@@ -929,6 +976,23 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW registration failed', e));
 }
 if (store.all().length) store.requestPersistence();
+
+/**
+ * Link into BayernAtlas (the free viewer of the Bavarian surveying office).
+ * Its terms allow linking; the app does not query BayernAtlas itself.
+ * at: [lat, lng] for the map centre with a marker; query: text for its search.
+ */
+function bayernAtlasUrl({ at = null, query = '' } = {}) {
+  const u = new URL('https://atlas.bayern.de/');
+  if (at) {
+    const { e, n } = geo.toUTM(at[0], at[1]);
+    u.searchParams.set('c', `${e.toFixed(1)},${n.toFixed(1)}`);
+    u.searchParams.set('z', '17');
+    u.searchParams.set('crh', 'true');
+  }
+  if (query) u.searchParams.set('q', query);
+  return u.toString();
+}
 
 /** Version of the cached app ('v3'), from the service worker's cache name. */
 async function appVersion() {

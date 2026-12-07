@@ -37,8 +37,10 @@ fetches the parcel lines as a picture, fills the area around your finger up
 to the drawn lines and follows its border. That outline is only as good as the
 Parzellarkarte itself. In built-up areas, building outlines split a plot into
 pieces, so it works best for fields and forest. The Gemarkung comes from the
-open administrative boundaries service; the Flurstück number is not open
-data, so read it off the parcel map.
+open administrative boundaries service. The Flurstück number is not open
+data (the open parcel map is published without it), so type it in from your
+Grundsteuerbescheid, Grundbuchauszug or BayernAtlas; it is then shown inside
+the parcel on the map.
 
 The exact parcel outlines as data (ALKIS vector data, or the corner
 coordinates) are sold by the local Amt für Digitalisierung,

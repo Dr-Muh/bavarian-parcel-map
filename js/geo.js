@@ -150,6 +150,51 @@ export function area(ring) {
   return Math.abs(s) / 2 / (k * k);
 }
 
+/**
+ * A point well inside a [lat,lng] ring, for a label: of a grid over the
+ * bounding box, the inside point farthest from the outline, refined once.
+ * Unlike the centroid it stays inside L-shapes and bent strips.
+ */
+export function labelPoint(ring) {
+  const pts = ring.map(([la, ln]) => toUTM(la, ln));
+  const es = pts.map((p) => p.e), ns = pts.map((p) => p.n);
+  const inside = (e, nn) => {
+    let c = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const pi = pts[i], pj = pts[j];
+      if ((pi.n > nn) !== (pj.n > nn) && e < ((pj.e - pi.e) * (nn - pi.n)) / (pj.n - pi.n) + pi.e) c = !c;
+    }
+    return c;
+  };
+  const clearance = (e, nn) => {
+    let d = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const a1 = pts[i], b1 = pts[(i + 1) % pts.length];
+      const dx = b1.e - a1.e, dy = b1.n - a1.n, len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.max(0, Math.min(1, ((e - a1.e) * dx + (nn - a1.n) * dy) / len2)) : 0;
+      d = Math.min(d, Math.hypot(e - a1.e - t * dx, nn - a1.n - t * dy));
+    }
+    return d;
+  };
+  let best = null, bestD = -1;
+  const search = (minE, minN, w, h, steps) => {
+    for (let i = 0; i < steps; i++) {
+      for (let j = 0; j < steps; j++) {
+        const e = minE + ((i + 0.5) / steps) * w, nn = minN + ((j + 0.5) / steps) * h;
+        if (!inside(e, nn)) continue;
+        const d = clearance(e, nn);
+        if (d > bestD) { bestD = d; best = [e, nn]; }
+      }
+    }
+  };
+  const minE = Math.min(...es), minN = Math.min(...ns);
+  const w = Math.max(...es) - minE, h = Math.max(...ns) - minN;
+  search(minE, minN, w, h, 24);
+  if (!best) return [ring.reduce((s, p) => s + p[0], 0) / ring.length, ring.reduce((s, p) => s + p[1], 0) / ring.length];
+  search(best[0] - w / 24, best[1] - h / 24, w / 12, h / 12, 8);
+  return fromUTM(best[0], best[1]);
+}
+
 /** Perimeter in metres of a closed [lat,lng] ring */
 export function perimeter(ring) {
   let s = 0;

@@ -229,6 +229,16 @@ test('outline of an L-shaped parcel keeps the inner corner', () => {
   }
 });
 
+test('label point lies inside an L-shaped parcel, away from the edges', () => {
+  // L of 100 m arms, 20 m wide, in UTM; its centroid falls outside the L
+  const E = 700000, N = 5300000;
+  const utm = [[0, 0], [100, 0], [100, 20], [20, 20], [20, 100], [0, 100]];
+  const ring = utm.map(([x, y]) => geo.fromUTM(E + x, N + y));
+  const p = geo.labelPoint(ring);
+  if (!geo.insideRing(p, ring)) throw new Error('outside');
+  if (geo.nearestOnRing(p, ring).dist < 8) throw new Error('too close to the outline: ' + geo.nearestOnRing(p, ring).dist.toFixed(1));
+});
+
 test('simplifying drops slight bends on long edges, keeps corners of small plots', () => {
   const tol = { min: 1.2, rel: 0.006, max: 10 };
   // 1000 × 300 px parcel whose top edge bows 4 px upwards (0.4 % of its length)
