@@ -985,6 +985,8 @@ async function showMenu() {
     <label class="field">Your Cloudflare Worker URL<input id="m-check-url" type="url" autocomplete="url" value="${esc(settings.parcelCheckWorkerUrl || '')}" placeholder="https://your-worker.workers.dev"></label>
     <label class="field">Shared passphrase<input id="m-check-key" type="password" autocomplete="new-password" value="${esc(settings.parcelCheckPassphrase || '')}"></label>
     <p class="small">Use only your own Worker URL and its app-specific passphrase, not a Cloudflare account token. Saved in this browser's local settings, not in parcel exports. The passphrase is sent to your Worker over HTTPS. The parcel outline is compared on this device and is not sent to the Worker.</p>
+    <div class="btn-row"><button class="btn" id="m-check-test">Test Worker connection</button></div>
+    <p class="small" id="m-check-status" aria-live="polite">Not tested yet.</p>
     <div class="btn-row"><button class="btn" id="m-update">Check for updates</button></div>
     <p class="small" id="m-version">Loads the newest version of the app. Your parcels and saved maps are kept.</p>
 
@@ -1015,8 +1017,34 @@ async function showMenu() {
     showMenu();
   };
   $('m-decl').onchange = (e) => { store.setSettings({ declination: Number(e.target.value) || 0 }); settings = store.getSettings(); sensors.setDeclination(settings.declination); };
-  $('m-check-url').onchange = (e) => { store.setSettings({ parcelCheckWorkerUrl: e.target.value.trim() }); settings = store.getSettings(); };
-  $('m-check-key').onchange = (e) => { store.setSettings({ parcelCheckPassphrase: e.target.value }); settings = store.getSettings(); };
+  const resetCheckStatus = () => { $('m-check-status').textContent = 'Settings changed. Test the connection again.'; };
+  $('m-check-url').onchange = (e) => {
+    store.setSettings({ parcelCheckWorkerUrl: e.target.value.trim() });
+    settings = store.getSettings();
+    resetCheckStatus();
+  };
+  $('m-check-key').onchange = (e) => {
+    store.setSettings({ parcelCheckPassphrase: e.target.value });
+    settings = store.getSettings();
+    resetCheckStatus();
+  };
+  $('m-check-test').onclick = async (e) => {
+    const button = e.currentTarget;
+    const status = $('m-check-status');
+    button.disabled = true;
+    status.textContent = 'Checking Worker authentication and BayernAtlas search…';
+    try {
+      await flurstueckCheck.testConnection({
+        workerUrl: $('m-check-url').value.trim(),
+        passphrase: $('m-check-key').value,
+      });
+      status.textContent = 'Working: Worker authentication and BayernAtlas search both succeeded.';
+    } catch (err) {
+      status.textContent = `Fault: ${err?.message || 'Unknown connection error.'}`;
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  };
   $('m-update').onclick = (e) => updateApp(e.target);
   appVersion().then((v) => { const el = body.querySelector('#m-version'); if (v && el) el.textContent += ` Installed: ${v}.`; });
   $('m-avg').onchange = (e) => { store.setSettings({ averagingSeconds: Math.min(120, Math.max(3, Number(e.target.value) || 20)) }); settings = store.getSettings(); };

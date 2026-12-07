@@ -55,12 +55,30 @@ BayernAtlas search result. Since that search does not allow browser requests
 from GitHub Pages, this optional feature uses the Cloudflare Worker in
 [`worker/`](worker/).
 
-1. Install Wrangler and sign in to your Cloudflare account.
-2. From `worker/`, set a strong shared passphrase (at least 16 characters) with
-   `npx wrangler secret put PASSPHRASE`.
-3. Deploy with `npx wrangler deploy`, then copy the Worker URL shown.
-4. In the app, open **More → Settings** and enter that Worker URL and the same
-   passphrase on each device that should use the check.
+1. Install Node.js/npm and Wrangler, then sign in to your Cloudflare account.
+   On Debian/Ubuntu, for example:
+
+   ```sh
+   sudo apt install nodejs npm
+   sudo npm install --global wrangler
+   ```
+
+2. From the repository root, deploy the Worker and set a strong shared
+   passphrase (at least 16 characters):
+
+   ```sh
+   cd worker
+   wrangler login
+   wrangler deploy
+   wrangler secret put PASSPHRASE
+   ```
+
+   `wrangler secret put` prompts for the passphrase and deploys the updated
+   Worker. Copy the Worker URL printed by Wrangler.
+3. In the app, open **More → Settings**, enter that Worker URL and the same
+   passphrase, then click **Test Worker connection**. It checks both the
+   passphrase and that BayernAtlas search responds. Repeat on each device that
+   should use the check.
 
 The passphrase is stored in that browser's local settings, not in parcel
 exports. Everyone with the shared passphrase can use the Worker; rotate it

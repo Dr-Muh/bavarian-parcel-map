@@ -306,6 +306,66 @@ test('Flurstück check never sends the passphrase to a non-HTTPS URL', async () 
   eq(threw, true);
 });
 
+test('Worker connection test reports a healthy Atlas search', async () => {
+  const originalFetch = globalThis.fetch;
+  const env = { PASSPHRASE: 'a-long-test-passphrase', ALLOWED_ORIGINS: 'https://test.example' };
+  let requestedUrl = '';
+  globalThis.fetch = async (url) => {
+    requestedUrl = String(url);
+    return new Response('[]', { headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const response = await worker.fetch(workerRequest('/health', {
+      method: 'GET', authorization: `Bearer ${env.PASSPHRASE}`,
+    }), env);
+    eq(response.status, 200);
+    eq(requestedUrl, 'https://services.atlas.bayern.de/search/type/cp/searchText/healthcheck');
+    const result = await response.json();
+    eq(result.worker, 'ok');
+    eq(result.bayernAtlasSearch, 'ok');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Worker connection test surfaces an upstream Atlas failure', async () => {
+  const originalFetch = globalThis.fetch;
+  const env = { PASSPHRASE: 'a-long-test-passphrase', ALLOWED_ORIGINS: 'https://test.example' };
+  globalThis.fetch = async () => new Response('unavailable', { status: 503 });
+  try {
+    const response = await worker.fetch(workerRequest('/health', {
+      method: 'GET', authorization: `Bearer ${env.PASSPHRASE}`,
+    }), env);
+    eq(response.status, 502);
+    const result = await response.json();
+    if (!result.error.includes('HTTP 503')) throw new Error('Atlas failure was not described');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('App connection test requests the authenticated health endpoint', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = '';
+  let authorization = '';
+  globalThis.fetch = async (url, options) => {
+    requestUrl = String(url);
+    authorization = options.headers.Authorization;
+    return new Response(JSON.stringify({ worker: 'ok', bayernAtlasSearch: 'ok' }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    await flurstueckCheck.testConnection({
+      workerUrl: 'https://worker.example', passphrase: 'test-passphrase',
+    });
+    eq(requestUrl, 'https://worker.example/health');
+    eq(authorization, 'Bearer test-passphrase');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('Flurstück result coordinates are compared against the traced outline', () => {
   const candidate = { attrs: { coordinate: [1305207.78, 6078605.88] } };
   const at = flurstueckCheck.coordinateToLatLng(candidate.attrs.coordinate);
@@ -333,6 +393,10 @@ test('Worker requires the configured passphrase and allowed app origin', async (
   eq(preflight.headers.get('Access-Control-Allow-Headers'), 'Authorization, Content-Type');
   const wrongKey = await worker.fetch(workerRequest('/check', { authorization: 'Bearer wrong' }), env);
   eq(wrongKey.status, 401);
+  const wrongHealthKey = await worker.fetch(workerRequest('/health', {
+    method: 'GET', authorization: 'Bearer wrong',
+  }), env);
+  eq(wrongHealthKey.status, 401);
   const wrongOrigin = await worker.fetch(workerRequest('/check', {
     origin: 'https://untrusted.example', authorization: `Bearer ${passphrase}`,
   }), env);

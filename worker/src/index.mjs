@@ -26,6 +26,28 @@ function json(body, status, headers = {}) {
   });
 }
 
+async function searchAtlas(term) {
+  let upstream;
+  try {
+    upstream = await fetch(`${ATLAS_SEARCH}${encodeURIComponent(term)}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    throw new Error('BayernAtlas search could not be reached.');
+  }
+  if (!upstream.ok) throw new Error(`BayernAtlas search returned HTTP ${upstream.status}.`);
+
+  let candidates;
+  try {
+    candidates = await upstream.json();
+  } catch {
+    throw new Error('BayernAtlas returned invalid JSON.');
+  }
+  if (!Array.isArray(candidates)) throw new Error('BayernAtlas returned an invalid result.');
+  return candidates;
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
@@ -35,7 +57,9 @@ export default {
 
     if (!allowed.includes(origin)) return json({ error: 'Origin not allowed.' }, 403);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-    if (request.method !== 'POST' || url.pathname !== '/check') {
+    const isHealthCheck = request.method === 'GET' && url.pathname === '/health';
+    const isParcelCheck = request.method === 'POST' && url.pathname === '/check';
+    if (!isHealthCheck && !isParcelCheck) {
       return json({ error: 'Not found.' }, 404, headers);
     }
     if (!env.PASSPHRASE || env.PASSPHRASE.length < 16) {
@@ -43,6 +67,15 @@ export default {
     }
     if (request.headers.get('Authorization') !== `Bearer ${env.PASSPHRASE}`) {
       return json({ error: 'Unauthorized.' }, 401, headers);
+    }
+
+    if (isHealthCheck) {
+      try {
+        await searchAtlas('healthcheck');
+        return json({ worker: 'ok', bayernAtlasSearch: 'ok' }, 200, headers);
+      } catch (err) {
+        return json({ error: err.message }, 502, headers);
+      }
     }
 
     let input;
@@ -59,26 +92,12 @@ export default {
     }
 
     const term = `${gemarkung} ${flurstueck.replace(/\s*\/\s*/g, ' ')}`;
-    let upstream;
-    try {
-      upstream = await fetch(`${ATLAS_SEARCH}${encodeURIComponent(term)}`, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(10000),
-      });
-    } catch {
-      return json({ error: 'BayernAtlas search could not be reached.' }, 502, headers);
-    }
-    if (!upstream.ok) {
-      return json({ error: `BayernAtlas search returned HTTP ${upstream.status}.` }, 502, headers);
-    }
-
     let candidates;
     try {
-      candidates = await upstream.json();
-    } catch {
-      return json({ error: 'BayernAtlas returned invalid JSON.' }, 502, headers);
+      candidates = await searchAtlas(term);
+    } catch (err) {
+      return json({ error: err.message }, 502, headers);
     }
-    if (!Array.isArray(candidates)) return json({ error: 'BayernAtlas returned an invalid result.' }, 502, headers);
 
     return json(candidates.slice(0, 30).map((candidate) => ({
       id: String(candidate?.id ?? ''),
