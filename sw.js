@@ -1,6 +1,6 @@
 // Service worker: offline app shell + map tile cache.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const APP_CACHE = `app-${VERSION}`;
 const OFFLINE_TILES = 'tiles-offline';   // filled by "Save map for offline"; never trimmed
 const RUNTIME_TILES = 'tiles-runtime';   // tiles seen while browsing; trimmed
@@ -26,8 +26,32 @@ const APP_FILES = [
   './icons/apple-touch-icon.png',
 ];
 
+// cache: 'reload' skips the browser's HTTP cache (GitHub Pages allows 10 min),
+// so a new version never gets stored with old files.
+const fresh = (f) => new Request(f, { cache: 'reload' });
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(APP_CACHE).then((c) => c.addAll(APP_FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(APP_CACHE).then((c) => c.addAll(APP_FILES.map(fresh))).then(() => self.skipWaiting()));
+});
+
+// "Check for updates" (More › Settings): download every app file again and
+// replace the cached copies only if all of them arrived. Replies true/false.
+self.addEventListener('message', (event) => {
+  if (event.data !== 'refresh-app') return;
+  event.waitUntil((async () => {
+    let ok = false;
+    try {
+      const responses = await Promise.all(APP_FILES.map(async (f) => {
+        const res = await fetch(fresh(f));
+        if (!res.ok) throw new Error(`${f}: HTTP ${res.status}`);
+        return [f, res];
+      }));
+      const cache = await caches.open(APP_CACHE);
+      await Promise.all(responses.map(([f, res]) => cache.put(f, res)));
+      ok = true;
+    } catch { /* offline: keep the cached app */ }
+    event.ports[0]?.postMessage(ok);
+  })());
 });
 
 self.addEventListener('activate', (event) => {

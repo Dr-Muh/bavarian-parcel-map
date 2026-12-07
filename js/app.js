@@ -841,6 +841,8 @@ async function showMenu() {
       <label class="field">Averaging time (s)<input id="m-avg" type="number" min="3" max="120" step="1" value="${settings.averagingSeconds}"></label>
     </div>
     <p class="small">Declination corrects the phone compass from magnetic to true north (Bavaria 2026: about 4–5° east).</p>
+    <div class="btn-row"><button class="btn" id="m-update">Check for updates</button></div>
+    <p class="small" id="m-version">Loads the newest version of the app. Your parcels and saved maps are kept.</p>
 
     <h3>About accuracy</h3>
     <p class="small">The parcel lines come from the ALKIS Parzellarkarte, which is “only conditionally suitable for measurement”. In forests, boundaries were often digitised from old maps and can be off by several metres. Phone GPS under trees is typically ±5–15 m. Use the app to get close, then search for the stone. Only the Vermessungsamt can establish a boundary officially (Grenzfeststellung / Grenzanzeige).</p>
@@ -864,6 +866,8 @@ async function showMenu() {
     showMenu();
   };
   $('m-decl').onchange = (e) => { store.setSettings({ declination: Number(e.target.value) || 0 }); settings = store.getSettings(); sensors.setDeclination(settings.declination); };
+  $('m-update').onclick = (e) => updateApp(e.target);
+  appVersion().then((v) => { const el = body.querySelector('#m-version'); if (v && el) el.textContent += ` Installed: ${v}.`; });
   $('m-avg').onchange = (e) => { store.setSettings({ averagingSeconds: Math.min(120, Math.max(3, Number(e.target.value) || 20)) }); settings = store.getSettings(); };
 
   const st = await offline.stats();
@@ -925,6 +929,51 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW registration failed', e));
 }
 if (store.all().length) store.requestPersistence();
+
+/** Version of the cached app ('v3'), from the service worker's cache name. */
+async function appVersion() {
+  try {
+    return (await caches.keys()).find((k) => k.startsWith('app-'))?.slice(4) || null;
+  } catch { return null; }
+}
+
+/** More › Settings › Check for updates: fetch a new service worker and fresh app files, then reload. */
+async function updateApp(btn) {
+  const sw = navigator.serviceWorker;
+  const reg = await sw?.getRegistration().catch(() => null);
+  if (!reg) { location.reload(); return; }
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  const before = await appVersion();
+  try {
+    await reg.update();
+    // a new version installs and activates by itself (skipWaiting); give it time
+    const next = reg.installing || reg.waiting;
+    if (next) {
+      await new Promise((done) => {
+        const t = setTimeout(done, 15000);
+        next.addEventListener('statechange', () => {
+          if (next.state === 'activated' || next.state === 'redundant') { clearTimeout(t); done(); }
+        });
+      });
+    }
+    // re-download every app file into the active cache (also when sw.js did not change)
+    const ok = await new Promise((done) => {
+      const ch = new MessageChannel();
+      const t = setTimeout(() => done(false), 20000);
+      ch.port1.onmessage = (e) => { clearTimeout(t); done(e.data === true); };
+      (reg.active || sw.controller).postMessage('refresh-app', [ch.port2]);
+    });
+    if (!ok) throw new Error('offline');
+    const after = await appVersion();
+    toast(after && after !== before ? `Updated to ${after}, reloading…` : 'App files refreshed, reloading…');
+    setTimeout(() => location.reload(), 700);
+  } catch {
+    toast('No connection: could not check for updates. The app keeps working offline.', 4500);
+    btn.disabled = false;
+    btn.textContent = 'Check for updates';
+  }
+}
 
 // expose for debugging in the console
 window.atlas = { map, store, geo };
