@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Grundstück Atlas</title>
+  <meta name="theme-color" content="#1f3d2b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Atlas">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="map"></div>
+  <div id="crosshair" hidden></div>
+
+  <!-- floating map controls -->
+  <div class="fab-col" id="fabs">
+    <button class="fab" id="btn-basemap" title="Aerial / map">🛰</button>
+    <button class="fab" id="btn-overlay" title="Parcel lines">▦</button>
+    <button class="fab" id="btn-locate" title="My position">◎</button>
+  </div>
+
+  <!-- navigation panel (finding corners / walking the boundary) -->
+  <section id="finder" hidden>
+    <div class="finder-top">
+      <button class="icon" id="f-close" aria-label="Close">✕</button>
+      <div class="finder-title" id="f-title">Corner</div>
+      <button class="icon" id="f-mode" aria-label="Toggle mode">⇄</button>
+    </div>
+    <div class="finder-main">
+      <div class="dial" id="f-dial">
+        <div class="dial-n" id="f-north">N</div>
+        <svg class="arrow" id="f-arrow" viewBox="0 0 100 100" aria-hidden="true">
+          <path d="M50 6 L78 82 L50 66 L22 82 Z" />
+        </svg>
+      </div>
+      <div class="finder-readout">
+        <div class="f-dist" id="f-dist">–</div>
+        <div class="f-sub" id="f-sub">waiting for GPS…</div>
+        <div class="f-acc" id="f-acc"></div>
+      </div>
+    </div>
+    <div class="finder-actions">
+      <button id="f-prev">◀</button>
+      <button id="f-found" class="primary">Mark found</button>
+      <button id="f-next">▶</button>
+    </div>
+    <div class="f-hint" id="f-hint"></div>
+  </section>
+
+  <!-- drawing / editing toolbar -->
+  <section id="drawbar" hidden>
+    <div class="draw-hint" id="draw-hint"></div>
+    <div class="draw-actions" id="draw-actions"></div>
+  </section>
+
+  <!-- bottom bar -->
+  <nav id="bottombar">
+    <button id="nav-parcels"><span>☰</span>Parcels</button>
+    <button id="nav-new"><span>＋</span>New</button>
+    <button id="nav-menu"><span>⋯</span>More</button>
+  </nav>
+
+  <!-- bottom sheet -->
+  <section id="sheet" hidden>
+    <div class="sheet-grip" id="sheet-grip"></div>
+    <div class="sheet-head">
+      <h2 id="sheet-title"></h2>
+      <button class="icon" id="sheet-close" aria-label="Close">✕</button>
+    </div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </section>
+
+  <div id="toast" hidden></div>
+  <input type="file" id="file-input" accept=".json,.geojson,.kml,.csv,.txt,application/json,application/vnd.google-earth.kml+xml,text/plain" hidden>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

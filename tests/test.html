@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>tests</title>
+<style>body{font:14px monospace;margin:12px} .ok{color:#080} .fail{color:#c00;font-weight:bold}</style>
+</head>
+<body>
+<h1 id="summary">running…</h1>
+<ol id="out"></ol>
+<script type="module">
+import * as geo from '../js/geo.js';
+import * as io from '../js/io.js';
+import { lngToTileX, latToTileY, parcelUrl, tileUrlsFor } from '../js/layers.js';
+
+const results = [];
+function test(name, fn) {
+  try { fn(); results.push([name, true]); }
+  catch (e) { results.push([name, false, e.message]); }
+}
+function near(a, b, tol, what = '') {
+  if (!(Math.abs(a - b) <= tol)) throw new Error(`${what} expected ${b} ± ${tol}, got ${a}`);
+}
+function eq(a, b, what = '') {
+  if (a !== b) throw new Error(`${what} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+}
+
+// reference values from: cs2cs EPSG:4258 EPSG:25832
+const REF = [
+  [48.137154, 11.576124, 691650.3669, 5334754.2465],
+  [49.79245, 9.93961, 567628.0516, 5515978.2749],
+  [47.42, 10.98, 649344.4993, 5253739.3692],
+  [50.32, 12.10, 720669.9892, 5578807.2095],
+  [48.5, 13.8, 854534.4078, 5383010.3850],
+];
+
+test('toUTM matches PROJ within 1 mm', () => {
+  for (const [la, ln, e, n] of REF) {
+    const u = geo.toUTM(la, ln);
+    near(u.e, e, 0.001, 'E'); near(u.n, n, 0.001, 'N');
+  }
+});
+
+test('fromUTM matches PROJ within 1e-8°', () => {
+  for (const [la, ln, e, n] of REF) {
+    const [a, b] = geo.fromUTM(e, n);
+    near(a, la, 1e-8, 'lat'); near(b, ln, 1e-8, 'lng');
+  }
+});
+
+test('zone prefix on easting is stripped', () => {
+  near(geo.normalizeEasting(32691650.37), 691650.37, 1e-6);
+  near(geo.normalizeEasting(691650.37), 691650.37, 0);
+});
+
+test('distance & bearing', () => {
+  // 1/1000 degree of latitude ≈ 111.2 m, due north
+  near(geo.distance([48, 11], [48.001, 11]), 111.19, 0.05);
+  near(geo.bearing([48, 11], [48.001, 11]), 0, 1e-9);
+  near(geo.bearing([48, 11], [48, 11.001]), 90, 0.01);
+  near(geo.bearing([48, 11], [47.999, 11]), 180, 1e-9);
+  near(geo.bearing([48, 11], [48, 10.999]), 270, 0.01);
+  // UTM grid distance 70.711 m; grid scale here k ≈ 1.00005 -> true ≈ 70.707 m
+  const [a, b] = [geo.fromUTM(691600, 5334700), geo.fromUTM(691650, 5334750)];
+  near(geo.distance(a, b), 70.707, 0.1, 'dist');
+});
+
+test('area of a 100 m × 100 m UTM square ≈ 1 ha', () => {
+  const sq = [[691600, 5334700], [691700, 5334700], [691700, 5334800], [691600, 5334800]].map(([e, n]) => geo.fromUTM(e, n));
+  // grid area 10000 m²; true area = grid / k² with k ≈ 1.00005 here
+  const a = geo.area(sq);
+  near(a, 10000, 10, 'area');
+  near(geo.perimeter(sq), 400, 0.5, 'perimeter');
+});
+
+test('inside / nearest boundary', () => {
+  const sq = [[691600, 5334700], [691700, 5334700], [691700, 5334800], [691600, 5334800]].map(([e, n]) => geo.fromUTM(e, n));
+  const inside = geo.fromUTM(691690, 5334750);
+  const outside = geo.fromUTM(691720, 5334750);
+  eq(geo.insideRing(inside, sq), true, 'inside');
+  eq(geo.insideRing(outside, sq), false, 'outside');
+  const r = geo.nearestOnRing(inside, sq);
+  near(r.dist, 10, 0.1, 'dist to east edge');
+  eq(r.segment, 1, 'segment');
+  near(geo.nearestOnRing(outside, sq).dist, 20, 0.1, 'outside dist');
+});
+
+test('averaging weights by accuracy', () => {
+  const r = geo.averageFixes([{ lat: 48, lng: 11, acc: 3 }, { lat: 48.0001, lng: 11, acc: 30 }]);
+  if (!(r.lat < 48.000002)) throw new Error('precise fix should dominate: ' + r.lat);
+  eq(r.n, 2);
+});
+
+test('coordinate list: UTM, spaces, point numbers', () => {
+  const [p] = io.fromCoordinateList('1 691650.37 5334754.25\n2 691700.00 5334754.25\n3 691700.00 5334800.00\n', 'x.txt');
+  eq(p.points.length, 3); eq(p.points[0].label, '1');
+  near(p.points[0].lat, 48.137154, 1e-6); near(p.points[0].lng, 11.576124, 1e-6);
+});
+
+test('coordinate list: semicolons, decimal commas, zone prefix, header', () => {
+  const [p] = io.fromCoordinateList('Punkt;Rechtswert;Hochwert\nA;32691650,37;5334754,25\nB;32691700,00;5334754,25\nC;32691700,00;5334800,00', 'x.csv');
+  eq(p.points.length, 3); eq(p.points[0].label, 'A');
+  near(p.points[0].lng, 11.576124, 1e-6);
+});
+
+test('coordinate list: German decimal commas separated by spaces', () => {
+  const [p] = io.fromCoordinateList('691650,37 5334754,25\n691700,00 5334754,25\n691700,00 5334800,00', 'x.txt');
+  near(p.points[0].lat, 48.137154, 1e-6);
+});
+
+test('coordinate list: north before east is detected', () => {
+  const [p] = io.fromCoordinateList('5334754.25 691650.37\n5334754.25 691700\n5334800 691700', 'x.txt');
+  near(p.points[0].lng, 11.576124, 1e-6);
+});
+
+test('coordinate list: lat,lng and lng,lat', () => {
+  const [p] = io.fromCoordinateList('48.1, 11.5\n48.2, 11.5\n48.2, 11.6', 'x');
+  near(p.points[0].lat, 48.1, 1e-12); near(p.points[0].lng, 11.5, 1e-12);
+  const [q] = io.fromCoordinateList('11.5,48.1\n11.5,48.2\n11.6,48.2', 'x');
+  near(q.points[0].lat, 48.1, 1e-12);
+});
+
+test('coordinate list: too few points throws', () => {
+  let threw = false;
+  try { io.fromCoordinateList('691650 5334754', 'x'); } catch { threw = true; }
+  eq(threw, true);
+});
+
+test('GeoJSON export → import round trip keeps metadata', () => {
+  const parcel = { id: 'abc', name: 'Wald', gemarkung: 'G', flurstueck: '123/4', notes: 'n', color: '#ff0000', created: 'c', updated: 'u',
+    points: [{ lat: 48, lng: 11 }, { lat: 48.001, lng: 11, found: true, measured: { lat: 48.00101, lng: 11, spread: 1, n: 5 } }, { lat: 48.001, lng: 11.001, label: 'X' }] };
+  const text = JSON.stringify(io.toGeoJSON([parcel]));
+  const [back] = io.parseFile('backup.geojson', text);
+  eq(back.id, 'abc'); eq(back.flurstueck, '123/4'); eq(back.points.length, 3);
+  eq(back.points[1].found, true); eq(back.points[1].measured.n, 5); eq(back.points[2].label, 'X');
+  near(back.points[2].lng, 11.001, 1e-9);
+});
+
+test('GeoJSON in UTM32 metres is converted', () => {
+  const gj = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { flstnr: '77', gemarkung: 'Hof' },
+    geometry: { type: 'Polygon', coordinates: [[[691650.37, 5334754.25], [691700, 5334754.25], [691700, 5334800], [691650.37, 5334754.25]]] } }] };
+  const [p] = io.parseFile('a.geojson', JSON.stringify(gj));
+  eq(p.points.length, 3); eq(p.flurstueck, '77'); eq(p.gemarkung, 'Hof');
+  near(p.points[0].lat, 48.137154, 1e-6);
+});
+
+test('KML polygon import', () => {
+  const kml = `<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Mein Wald</name>
+    <Polygon><outerBoundaryIs><LinearRing><coordinates>11.5,48.1,0 11.6,48.1,0 11.6,48.2,0 11.5,48.1,0</coordinates></LinearRing></outerBoundaryIs></Polygon>
+    </Placemark></Document></kml>`;
+  const [p] = io.parseFile('a.kml', kml);
+  eq(p.name, 'Mein Wald'); eq(p.points.length, 3); near(p.points[1].lng, 11.6, 1e-12);
+});
+
+test('tile math matches Leaflet', () => {
+  const z = 17, lat = 48.137154, lng = 11.576124;
+  const pt = L.CRS.EPSG3857.latLngToPoint(L.latLng(lat, lng), z);
+  eq(lngToTileX(lng, z), Math.floor(pt.x / 256)); eq(latToTileY(lat, z), Math.floor(pt.y / 256));
+});
+
+test('WMS tile bbox matches tile bounds', () => {
+  const z = 17, x = 69800, y = 45300;
+  const url = new URL(parcelUrl('s', z, x, y));
+  const [minx, miny, maxx, maxy] = url.searchParams.get('BBOX').split(',').map(Number);
+  const nw = L.CRS.EPSG3857.project(L.CRS.EPSG3857.pointToLatLng(L.point(x * 256, y * 256), z));
+  near(minx, nw.x, 0.02); near(maxy, nw.y, 0.02); near(maxx - minx, 305.748, 0.01);
+});
+
+test('offline tile list covers bounds at each zoom', () => {
+  const urls = tileUrlsFor([[48.13, 11.57], [48.14, 11.58]], 15, 16, ['dop'], true);
+  if (urls.length < 8) throw new Error('too few urls ' + urls.length);
+  eq(urls.filter((u) => u.includes('parzellar')).length, urls.length / 2);
+});
+
+const out = document.getElementById('out');
+for (const [name, ok, msg] of results) {
+  const li = document.createElement('li');
+  li.className = ok ? 'ok' : 'fail';
+  li.textContent = (ok ? 'ok   ' : 'FAIL ') + name + (msg ? ' — ' + msg : '');
+  out.appendChild(li);
+}
+const failed = results.filter((r) => !r[1]).length;
+document.getElementById('summary').textContent = failed ? `${failed} of ${results.length} FAILED` : `all ${results.length} passed`;
+document.title = failed ? 'FAIL' : 'PASS';
+</script>
+<script src="../vendor/leaflet/leaflet.js"></script>
+</body>
+</html>
