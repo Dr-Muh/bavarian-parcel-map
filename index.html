@@ -12,6 +12,25 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <script>
+    // Real screen height. iOS home-screen apps with the translucent status bar report
+    // a viewport that is shorter than the screen by the status bar height.
+    (function () {
+      function setAppHeight() {
+        var h = window.innerHeight;
+        var standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+        if (standalone && screen.height) {
+          var portrait = matchMedia('(orientation: portrait)').matches;
+          var screenH = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+          if (screenH - h < 120) h = Math.max(h, screenH); // not when the keyboard is open
+        }
+        document.documentElement.style.setProperty('--app-h', h + 'px');
+      }
+      setAppHeight();
+      addEventListener('resize', setAppHeight);
+      addEventListener('orientationchange', function () { setTimeout(setAppHeight, 300); });
+    })();
+  </script>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="css/app.css">
 </head>

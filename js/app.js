@@ -281,7 +281,7 @@ $('sheet-title').onclick = () => { if (!sheetJustDragged && sheetSize() === 'min
     const dy = e.clientY - drag.y;
     if (!drag.moved && Math.abs(dy) < 6) return;
     drag.moved = true;
-    const max = window.innerHeight - $('bottombar').offsetHeight - 20;
+    const max = document.body.clientHeight - $('bottombar').offsetHeight - 20;
     const h = Math.max(40, Math.min(max, drag.h - dy));
     sheet.style.maxHeight = sheet.style.height = `${h}px`;
   };
@@ -788,7 +788,7 @@ function startFinder(id, idx, fmode) {
   focusId = id;
   setMode('find');
   $('finder').hidden = false;
-  $('fabs').style.top = 'calc(250px + var(--safe-t))';
+  $('fabs').style.top = 'calc(var(--top) + 240px)';
   guideLine.addTo(map);
   offFix = sensors.onFix(() => updateFinder());
   offHeading = sensors.onHeading((h) => { finder.heading = h; updateArrow(); });
