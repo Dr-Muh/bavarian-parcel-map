@@ -152,6 +152,13 @@ function renderParcels() {
       }).addTo(parcelGroup);
     }
 
+    if (z >= 16 || p.id === focusId) {
+      for (const t of p.trees || []) {
+        if (t.lat == null) continue;
+        L.circleMarker([t.lat, t.lng], { radius: 4, color: '#fff', weight: 1.5, fillColor: '#ff9500', fillOpacity: 1, interactive: false }).addTo(parcelGroup);
+      }
+    }
+
     const labelled = z >= 17 || (p.id === focusId && z >= 15);
     p.points.forEach((pt, i) => {
       if (pt.measured) {
@@ -241,11 +248,64 @@ function setSheetMini(on) {
   $('sheet').classList.toggle('mini', on);
   if (on) { $('sheet').classList.remove('tall'); $('sheet-body').scrollTop = 0; }
 }
+// Sheet sizes, smallest first. Dragging the grip or the title moves between them.
+const SHEET_SIZES = ['closed', 'mini', 'normal', 'tall'];
+function sheetSize() {
+  const c = $('sheet').classList;
+  return $('sheet').hidden ? 'closed' : c.contains('mini') ? 'mini' : c.contains('tall') ? 'tall' : 'normal';
+}
+function setSheetSize(size) {
+  if (size === 'closed') return closeSheet();
+  setSheetMini(size === 'mini');
+  $('sheet').classList.toggle('tall', size === 'tall');
+}
+
+let sheetJustDragged = false;
 $('sheet-grip').onclick = () => {
-  if ($('sheet').classList.contains('mini')) setSheetMini(false);
-  else $('sheet').classList.toggle('tall');
+  if (sheetJustDragged) return;
+  setSheetSize(sheetSize() === 'normal' ? 'tall' : 'normal');
 };
-$('sheet-title').onclick = () => { if ($('sheet').classList.contains('mini')) setSheetMini(false); };
+$('sheet-title').onclick = () => { if (!sheetJustDragged && sheetSize() === 'mini') setSheetSize('normal'); };
+
+{
+  const sheet = $('sheet');
+  let drag = null; // { y, h, id, moved }
+  const handles = [$('sheet-grip'), sheet.querySelector('.sheet-head')];
+  const onDown = (e) => {
+    if (e.target.closest('button') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    drag = { y: e.clientY, h: sheet.getBoundingClientRect().height, id: e.pointerId, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dy = e.clientY - drag.y;
+    if (!drag.moved && Math.abs(dy) < 6) return;
+    drag.moved = true;
+    const max = window.innerHeight - $('bottombar').offsetHeight - 20;
+    const h = Math.max(40, Math.min(max, drag.h - dy));
+    sheet.style.maxHeight = sheet.style.height = `${h}px`;
+  };
+  const onUp = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { moved, y } = drag;
+    drag = null;
+    if (!moved) return; // a tap: the click handlers decide
+    const dy = e.clientY - y;
+    sheet.style.maxHeight = sheet.style.height = '';
+    // one size per ~150 px dragged, at least one
+    const steps = Math.sign(-dy) * Math.max(1, Math.round(Math.abs(dy) / 150));
+    const i = SHEET_SIZES.indexOf(sheetSize());
+    setSheetSize(SHEET_SIZES[Math.max(0, Math.min(SHEET_SIZES.length - 1, i + steps))]);
+    sheetJustDragged = true;
+    setTimeout(() => { sheetJustDragged = false; }, 50);
+  };
+  for (const h of handles) {
+    h.addEventListener('pointerdown', onDown);
+    h.addEventListener('pointermove', onMove);
+    h.addEventListener('pointerup', onUp);
+    h.addEventListener('pointercancel', onUp);
+  }
+}
 
 // =====================================================================
 // Parcel list
@@ -262,7 +322,7 @@ function showList() {
           <span class="swatch" style="background:${esc(p.color)}"></span>
           <div class="grow">
             <div class="title">${esc(store.displayName(p))}</div>
-            <div class="meta">${geo.fmtArea(s.area)}${p.gemarkung ? ' · ' + esc(p.gemarkung) : ''}</div>
+            <div class="meta">${geo.fmtArea(s.area)}${p.gemarkung ? ' · ' + esc(p.gemarkung) : ''}${p.trees?.length ? ` · 🌲 ${p.trees.length}` : ''}</div>
           </div>
           <span class="badge ${s.found === s.total && s.total ? 'ok' : ''}">${s.found}/${s.total} found</span>
           <span class="chev">›</span>
@@ -324,6 +384,9 @@ function openParcel(id, fit = false) {
     <div class="btn-row"><a class="btn" id="d-atlas" target="_blank" rel="noopener">Check in BayernAtlas ↗</a></div>
     <p class="small" id="d-atlas-hint"></p>
     <label class="field">Notes<textarea id="d-notes">${esc(p.notes)}</textarea></label>
+    <h3>Trees marked for cutting</h3>
+    <p class="small">${esc(treeSummary(p))}</p>
+    <div class="btn-row"><button class="btn" id="d-trees">🌲 Count trees</button></div>
     <h3>Corners</h3>
     <p class="small">Tap a corner to navigate to it. Coordinates are UTM32 (ETRS89), the system used by the Bavarian cadastre.</p>
     <ul class="list" id="d-corners">${corners}</ul>
@@ -389,6 +452,7 @@ function openParcel(id, fit = false) {
   $('d-find').onclick = () => startFinder(id, firstUnfound(p), 'corner');
   $('d-walk').onclick = () => startFinder(id, 0, 'line');
   body.querySelectorAll('#d-corners li').forEach((li) => { li.onclick = () => startFinder(id, Number(li.dataset.i), 'corner'); });
+  $('d-trees').onclick = () => showTrees(id);
   $('d-edit').onclick = () => startEdit(id);
   $('d-offline').onclick = () => saveOffline([store.get(id)]);
   $('d-export').onclick = () => io.download(`${slug(store.displayName(p))}.geojson`, JSON.stringify(io.toGeoJSON([store.get(id)]), null, 1));
@@ -408,6 +472,136 @@ function firstUnfound(p) {
 
 function slug(s) {
   return s.normalize('NFKD').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'parcel';
+}
+
+// =====================================================================
+// Trees marked for cutting: a tally per species, with the GPS position of each tree
+// parcel.trees: [{ id, species, time, lat?, lng?, acc? }]
+// =====================================================================
+
+const DEFAULT_SPECIES = ['Fichte', 'Kiefer', 'Tanne', 'Lärche', 'Buche', 'Eiche', 'Sonstige'];
+const treeSpecies = () => (settings.treeSpecies?.length ? settings.treeSpecies : DEFAULT_SPECIES);
+const treeGPS = () => settings.treeGPS !== false;
+
+function treeCounts(trees = []) {
+  const counts = {};
+  for (const t of trees) counts[t.species] = (counts[t.species] || 0) + 1;
+  return counts;
+}
+
+function treeSummary(p) {
+  const trees = p.trees || [];
+  if (!trees.length) return 'None counted yet.';
+  const parts = Object.entries(treeCounts(trees)).map(([sp, n]) => `${sp} ${n}`);
+  return `${trees.length} tree${trees.length === 1 ? '' : 's'}: ${parts.join(' · ')}`;
+}
+
+function showTrees(id) {
+  const p = store.get(id);
+  if (!p) return;
+  focusId = id;
+  renderParcels();
+  if (treeGPS()) ensureGPS();
+  const body = openSheet(`Trees · ${store.displayName(p)}`, `
+    <div class="stats">
+      <div class="stat"><b id="t-total">0</b><small>trees marked</small></div>
+      <div class="stat"><b id="t-pos">0</b><small>with position</small></div>
+    </div>
+    <ul class="list" id="t-list"></ul>
+    <label class="check"><input type="checkbox" id="t-gps"${treeGPS() ? ' checked' : ''}> Save the GPS position with each tree</label>
+    <p class="small" id="t-gps-state"></p>
+    <div class="btn-row">
+      <button class="btn primary" id="t-done">Done</button>
+      <button class="btn" id="t-undo">Undo last</button>
+      <button class="btn" id="t-species">Edit species…</button>
+      <button class="btn" id="t-csv">Export CSV</button>
+      <button class="btn danger" id="t-clear">Clear all</button>
+    </div>
+    <p class="small">Tap ＋ each time you mark a tree; − removes the last tree of that species. Trees with a position show as orange dots on the map. The count is saved with the parcel and included in exports.</p>
+  `);
+  const list = body.querySelector('#t-list');
+  const trees = () => store.get(id)?.trees || [];
+  const setTrees = (next) => { store.update(id, { trees: next }); render(); };
+
+  const render = () => {
+    const all = trees();
+    const counts = treeCounts(all);
+    const species = [...new Set([...treeSpecies(), ...Object.keys(counts)])];
+    list.innerHTML = species.map((sp) => `<li>
+        <div class="grow title">${esc(sp)}</div>
+        <button class="tally-btn" data-minus="${esc(sp)}" aria-label="One ${esc(sp)} less"${counts[sp] ? '' : ' disabled'}>−</button>
+        <b class="tally-n">${counts[sp] || 0}</b>
+        <button class="tally-btn plus" data-plus="${esc(sp)}" aria-label="One ${esc(sp)} more">＋</button>
+      </li>`).join('');
+    body.querySelector('#t-total').textContent = all.length;
+    body.querySelector('#t-pos').textContent = all.filter((t) => t.lat != null).length;
+    body.querySelector('#t-undo').disabled = !all.length;
+  };
+
+  const gpsState = () => {
+    const el = body.querySelector('#t-gps-state');
+    if (!el) return false;
+    const f = sensors.lastFix;
+    el.textContent = !treeGPS() ? 'Trees are counted without a position.'
+      : f && Date.now() - f.time < 15000 ? `GPS ±${Math.round(f.acc)} m` : 'Waiting for GPS… trees are saved without a position until it arrives.';
+    return true;
+  };
+  const offTreeFix = sensors.onFix(() => { if (!gpsState()) offTreeFix(); });
+  gpsState();
+
+  list.onclick = (e) => {
+    const plus = e.target.closest('[data-plus]');
+    const minus = e.target.closest('[data-minus]');
+    if (plus) {
+      const f = sensors.lastFix;
+      const fresh = treeGPS() && f && Date.now() - f.time < 15000;
+      const tree = { id: store.uid(), species: plus.dataset.plus, time: new Date().toISOString() };
+      if (fresh) Object.assign(tree, { lat: f.lat, lng: f.lng, acc: Math.round(f.acc) });
+      setTrees([...trees(), tree]);
+      navigator.vibrate?.(25);
+      if (treeGPS() && !fresh) toast('Counted without position (no GPS yet)', 1500);
+    } else if (minus) {
+      const all = trees();
+      let i = all.length - 1;
+      while (i >= 0 && all[i].species !== minus.dataset.minus) i--;
+      if (i >= 0) setTrees(all.filter((_, j) => j !== i));
+    }
+  };
+  body.querySelector('#t-gps').onchange = (e) => {
+    store.setSettings({ treeGPS: e.target.checked });
+    settings = store.getSettings();
+    if (treeGPS()) ensureGPS();
+    gpsState();
+  };
+  body.querySelector('#t-undo').onclick = () => {
+    const all = trees();
+    if (all.length) { setTrees(all.slice(0, -1)); toast(`Removed: ${all[all.length - 1].species}`); }
+  };
+  body.querySelector('#t-species').onclick = () => {
+    const text = prompt('Tree species, separated by commas:', treeSpecies().join(', '));
+    if (text == null) return;
+    const names = [...new Set(text.split(',').map((x) => x.trim()).filter(Boolean))];
+    store.setSettings({ treeSpecies: names.length ? names : null });
+    settings = store.getSettings();
+    render();
+  };
+  body.querySelector('#t-csv').onclick = () => {
+    const all = trees();
+    if (!all.length) return toast('No trees counted yet');
+    const rows = [['species', 'time', 'lat', 'lng', 'gps_accuracy_m', 'utm32_e', 'utm32_n']];
+    for (const t of all) {
+      const u = t.lat != null ? geo.toUTM(t.lat, t.lng) : null;
+      rows.push([t.species, t.time, t.lat ?? '', t.lng ?? '', t.acc ?? '', u ? u.e.toFixed(1) : '', u ? u.n.toFixed(1) : '']);
+    }
+    const csv = '\ufeff' + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    io.download(`${slug(store.displayName(store.get(id)))}-trees.csv`, csv, 'text/csv');
+  };
+  body.querySelector('#t-clear').onclick = () => {
+    if (!trees().length) return;
+    if (confirm(`Delete all ${trees().length} counted trees of this parcel? Export the CSV first if you need it.`)) setTrees([]);
+  };
+  body.querySelector('#t-done').onclick = () => openParcel(id);
+  render();
 }
 
 // =====================================================================

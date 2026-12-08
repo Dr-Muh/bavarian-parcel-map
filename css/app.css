@@ -53,8 +53,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #sheet.mini #q-result > .keep-mini { display: flex; margin: 4px 0 0; }
 #sheet.mini .sheet-head h2 { cursor: pointer; }
 #sheet.mini .hide-mini, #sheet:not(.mini) .only-mini { display: none; }
-.sheet-grip { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 8px auto 0; flex: none; }
-.sheet-head { display: flex; align-items: center; padding: 6px 12px 4px 16px; flex: none; }
+/* any other sheet minimised: only the title bar */
+#sheet.mini .sheet-body:not(:has(.keep-mini)) { display: none; }
+.sheet-grip { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 8px auto 0; flex: none;
+  box-sizing: content-box; padding: 8px 40px; margin-top: 0; background-clip: content-box; cursor: grab; touch-action: none; }
+.sheet-head { display: flex; touch-action: none; align-items: center; padding: 6px 12px 4px 16px; flex: none; }
 .sheet-head h2 { flex: 1; font-size: 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-body { overflow-y: auto; padding: 4px 16px 16px; -webkit-overflow-scrolling: touch; }
 .icon { border: 0; background: none; font-size: 20px; width: 40px; height: 40px; border-radius: 20px; }
@@ -155,3 +158,12 @@ p.small, .small { font-size: 13px; color: var(--muted); line-height: 1.45; }
 .me { width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: #007aff; border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3), 0 1px 6px rgba(0,0,0,.5); }
 .leaflet-container { font: inherit; }
 .leaflet-control-attribution { font-size: 10px; }
+
+/* ---------- tree tally ---------- */
+.tally-btn { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+  font-size: 24px; line-height: 1; flex: none; touch-action: manipulation; }
+.tally-btn.plus { background: var(--green); border-color: var(--green); color: #fff; }
+.tally-btn:disabled { opacity: .35; }
+.tally-n { min-width: 2.2em; text-align: center; font-size: 22px; font-variant-numeric: tabular-nums; }
+label.check { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 15px; }
+label.check input { width: 20px; height: 20px; }

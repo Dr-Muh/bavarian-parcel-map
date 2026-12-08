@@ -4,6 +4,7 @@
 // {
 //   id, name, gemarkung, flurstueck, notes, color,
 //   points: [{ lat, lng, label?, found?, note?, measured?: {lat,lng,spread,n,date} }],
+//   trees?: [{ id, species, time, lat?, lng?, acc? }]   (marked for cutting)
 //   created, updated
 // }
 
